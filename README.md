@@ -1,5 +1,7 @@
 # persistence2D
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24804299.svg)](https://doi.org/10.5281/zenodo.24804299)
+
 **Version 0.4.2** — see [CHANGELOG.md](CHANGELOG.md).
 
 Persistent homology of the free space of two-dimensional binary maps, and of continuum obstacle arrangements
