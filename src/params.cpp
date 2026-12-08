@@ -74,7 +74,22 @@ Params parse_params(const std::string& text, const std::string& origin) {
             else if (value == "centres") p.persistence.filtration = Filtration::centres;
             else if (value == "height_exact") p.persistence.filtration = Filtration::height_exact;
             else if (value == "rips") p.persistence.filtration = Filtration::rips;
-            else throw std::runtime_error(std::format("{}: filtration must be free, signed, height, height_exact, centres or rips", where));
+            else if (value == "field") p.persistence.filtration = Filtration::field;
+            else throw std::runtime_error(std::format("{}: filtration must be free, signed, height, height_exact, centres, rips or field", where));
+        } else if (key == "field_direction") {
+            if (value == "superlevel") p.field.direction = FieldDirection::superlevel;
+            else if (value == "sublevel") p.field.direction = FieldDirection::sublevel;
+            else throw std::runtime_error(std::format("{}: field_direction must be superlevel or sublevel", where));
+        } else if (key == "field_betti_levels") {
+            const int n = to_int(value, where);
+            if (n == 1 || n < 0) throw std::runtime_error(std::format("{}: field_betti_levels must be 0 or at least 2", where));
+            p.field.betti_levels = static_cast<std::size_t>(n);
+        } else if (key == "field_periodic") {
+            if (value == "none") p.field.periodic_x = p.field.periodic_y = false;
+            else if (value == "x") { p.field.periodic_x = true; p.field.periodic_y = false; }
+            else if (value == "y") { p.field.periodic_x = false; p.field.periodic_y = true; }
+            else if (value == "xy") p.field.periodic_x = p.field.periodic_y = true;
+            else throw std::runtime_error(std::format("{}: field_periodic must be none, x, y or xy", where));
         } else if (key == "pixel" || key == "grain" || key == "clearance" || key == "min_persistence" || key == "max_radius") {
             double v;
             try {
@@ -135,6 +150,11 @@ std::string describe(const Params& p) {
                            p.continuum.max_radius > 0 ? std::format("{}", p.continuum.max_radius) : std::string("auto"),
                            p.rips_obstacles ? "obstacles" : "free", d.periodic,
                            p.obstacle_color == ObstacleColor::dark ? "dark" : "light");
+    if (f == Filtration::field)
+        return std::format("filtration=field field_direction={} field_periodic={} field_betti_levels={} min_persistence={}",
+                           p.field.direction == FieldDirection::superlevel ? "superlevel" : "sublevel",
+                           p.field.periodic_x ? (p.field.periodic_y ? "xy" : "x") : (p.field.periodic_y ? "y" : "none"),
+                           p.field.betti_levels == 0 ? std::string("all") : std::format("{}", p.field.betti_levels), p.continuum.min_persistence);
     if (f == Filtration::height || f == Filtration::centres || f == Filtration::height_exact)
         return std::format("filtration={} pixel={} grain={} clearance={} min_persistence={}",
                            f == Filtration::height ? "height" : f == Filtration::height_exact ? "height_exact" : "centres", p.continuum.pixel, p.continuum.grain,

@@ -4,11 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- `filtration: field`: sublevel or superlevel persistence of a user-provided scalar field on the lattice. New input
+  format, a plain-text field (first line `# format: field 1`, keys `nx`, `ny`, `pixel`, `x0`, `y0`, free provenance
+  lines, then `ny` rows of `nx` numbers, the first row being the lowest y, `nan` for cells outside the domain), read
+  by a strict reader (`include/field.hpp`, `src/field.cpp`).
+- Parameters `field_direction` (`superlevel`, `sublevel`), `field_periodic` (`none`, `x`, `y`, `xy`) and
+  `field_betti_levels` (0, or N >= 2 equally spaced thresholds for `betti.csv`).
+- Top-cell construction (pixels are the top cells, a lower cell enters with the first pixel that contains it);
+  non-convex domains through `nan` cells (a `nan` hole is an essential H1 class); periodic or open in each
+  direction; bars in the units of the field (birth > death for superlevel) with the position of the birth and death
+  pixels in physical units; Betti curves by a sweep (not by scanning the bars at every level).
+- `summary.csv`: the columns `f_min`, `f_max`, `f_mean` (range and mean of the field over the domain) and
+  `h0_n_above`, `h1_n_above` (finite bars with persistence > `min_persistence`; for `field`, `min_persistence` drops no
+  bar), after `error`, at the end of the row, so that readers of 1.0.0 files that go by position keep working. They are
+  `nan` for the other filtrations.
+- Python: `p2d.write_field(path, array, pixel, x0, y0, **provenance)` and `p2d.read_field(path)`; `Bars` carries
+  `x`, `y`, `xs`, `ys` when the file has them.
+- Tests: hand-computed fields (a bump, two bumps and a saddle, a ring ridge, `nan` holes, notches and splits,
+  periodic seams and wrapping loops, the Betti numbers of a torus, duality of superlevel and sublevel), the strict
+  reader and the parameters; `tests/test_field_crosscheck.py` (ctest `persistence2D_field_crosscheck`): H0 against an
+  independent union-find, the Euler characteristic against a direct cell count and every bar position, on 20 random
+  smooth fields (10 masked) and five direction and boundary settings; end-to-end checks in `tests/test_cli.py`.
+- `examples/field_landscape.txt` and `examples/field.in`; README section on scalar fields.
+
+### Changed
+
+- `summary.csv` has five more columns (see above); the existing ones keep their names and positions. Files of 1.0.0
+  have the same columns without the last five.
+
+### Fixed
+
+- The program reported 0.4.2 in the 1.0.0 release (`project(... VERSION)` in `CMakeLists.txt` had not been updated);
+  `--version` and the `#` header lines of the CSV files now carry the right version.
+
 ## [1.0.0] - 2026-12-03
 
 - Release with DOI.
-
-## [Unreleased]
 
 ## [0.4.2] - 2026-11-15
 

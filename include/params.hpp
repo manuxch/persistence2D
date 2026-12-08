@@ -2,6 +2,7 @@
 #pragma once
 
 #include "continuum.hpp"
+#include "field.hpp"
 #include "grid.hpp"
 #include "persistence.hpp"
 
@@ -15,6 +16,7 @@ struct Params {
     ObstacleColor obstacle_color = ObstacleColor::dark;
     PersistenceOptions persistence;    // metric, periodic, boundary_obstacle, connectivity
     ContinuumOptions continuum;        // pixel, grain, clearance (filtrations height and centres), max_radius (rips)
+    FieldOptions field;                // field_direction, field_periodic (filtration field)
     bool rips_obstacles = true;        // rips on a lattice map: the points are the obstacle sites (true) or the free sites
     std::string bars_file = "bars.csv";
     std::string betti_file = "betti.csv";

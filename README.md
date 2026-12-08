@@ -2,9 +2,9 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24804299.svg)](https://doi.org/10.5281/zenodo.24804299)
 
-**Version 1.0.0** — see [CHANGELOG.md](CHANGELOG.md).
+**Version 1.1.0** — see [CHANGELOG.md](CHANGELOG.md).
 
-Persistent homology of the free space of two-dimensional binary maps, and of continuum obstacle arrangements
+Persistent homology of the free space of two-dimensional binary maps, of continuum obstacle arrangements, and of scalar fields on a lattice
 
 `persistence2D` is a C++20 program built on [GUDHI](https://gudhi.inria.fr). It describes the **shape of the free space** of 2D binary maps: lattices of obstacles and free sites such as porous media, obstacle fields for random walkers, binarized micrographs, or hyperuniform patterns. It filters the free space by **corridor width**, the distance from each free site to the nearest obstacle, and computes the persistent homology of that filtration on a cubical complex, periodic or not:
 
@@ -12,7 +12,7 @@ Persistent homology of the free space of two-dimensional binary maps, and of con
 - **H₁** gives the loops around obstacle clusters.
 - **Wrapping classes** on the torus tell how wide a corridor has to be for the free space to span the system in one or both directions.
 
-It reads PBM/PGM images, the `.map` files of the chasers simulations and plain text maps. It also works directly on **continuum obstacle arrangements** (hyperGalton2D `.obs` files: discs at real positions, no lattice), where it computes the persistent homology of the region a grain of a given size can reach, filtered by distance to the obstacles (`centres`) or by height under gravity (`height`, `height_exact`). The height filtration gives the depth of every V trap, the pocket between two obstacles where a grain comes to rest; see [Continuum arrangements](#continuum-arrangements-centres-height-and-height_exact). The same files, and the lattice maps, also give the Vietoris–Rips persistence of the obstacles as a point pattern (`rips`). It processes many maps in parallel and writes three CSV files: the persistence intervals, the Betti curves, and one row of descriptors per map. Python helpers read the outputs, vectorize the diagrams and draw summary figures.
+It reads PBM/PGM images, the `.map` files of the chasers simulations and plain text maps. It also works directly on **continuum obstacle arrangements** (hyperGalton2D `.obs` files: discs at real positions, no lattice), where it computes the persistent homology of the region a grain of a given size can reach, filtered by distance to the obstacles (`centres`) or by height under gravity (`height`, `height_exact`). The height filtration gives the depth of every V trap, the pocket between two obstacles where a grain comes to rest; see [Continuum arrangements](#continuum-arrangements-centres-height-and-height_exact). The same files, and the lattice maps, also give the Vietoris–Rips persistence of the obstacles as a point pattern (`rips`). Any real-valued image on the lattice (a density, a height, a probability map) can also be given as a **scalar field**, and the program computes the sublevel or superlevel persistence of the field itself (`field`, see [Scalar fields](#scalar-fields-field)). It processes many maps in parallel and writes three CSV files: the persistence intervals, the Betti curves, and one row of descriptors per map. Python helpers read the outputs, vectorize the diagrams and draw summary figures.
 
 <p align="center">
   <img src="docs/figures/blocks.png" width="640" alt="Four-panel summary of the blocks example: the map, its persistence diagram, Betti curves and wrap dimension">
@@ -33,6 +33,7 @@ It reads PBM/PGM images, the `.map` files of the chasers simulations and plain t
 - [Analysis example: three maps at the same density](#analysis-example-three-maps-at-the-same-density)
 - [Continuum arrangements: `centres`, `height` and `height_exact`](#continuum-arrangements-centres-height-and-height_exact)
 - [Point-pattern persistence: `rips`](#point-pattern-persistence-rips)
+- [Scalar fields: `field`](#scalar-fields-field)
 - [Performance](#performance)
 - [Caveats](#caveats)
 - [Tests](#tests)
@@ -185,7 +186,7 @@ The parameter file has one `key: value` per line, and `#` starts a comment. Unkn
 |---|---|---|---|
 | `input` | file names, space-separated | — | Maps to analyse. The command line overrides it. |
 | `obstacle` | `dark`, `light` | `dark` | Which pixels of PBM/PGM images are obstacles. |
-| `filtration` | `free`, `signed`, `centres`, `height`, `height_exact`, `rips` | `free` | Free space only, or continued into the obstacles (maps); distance to the centres, or height of the accessible region (`.obs` files, see [below](#continuum-arrangements-centres-height-and-height_exact)); Vietoris–Rips complex of the obstacle centres or sites ([`rips`](#point-pattern-persistence-rips)). |
+| `filtration` | `free`, `signed`, `centres`, `height`, `height_exact`, `rips`, `field` | `free` | Free space only, or continued into the obstacles (maps); distance to the centres, or height of the accessible region (`.obs` files, see [below](#continuum-arrangements-centres-height-and-height_exact)); Vietoris–Rips complex of the obstacle centres or sites ([`rips`](#point-pattern-persistence-rips)); sublevel or superlevel sets of a scalar field ([`field`](#scalar-fields-field)). |
 | `metric` | `l1`, `l2` | `l1` | Distance for *w* (and for the wall thickness). Maps only. |
 | `periodic` | `true`, `false` | `true` | Torus, or open box. Maps only: an `.obs` file declares its own boundary. |
 | `boundary_obstacle` | `true`, `false` | `false` | Open box only: the sites just outside the lattice count as obstacles. |
@@ -193,9 +194,12 @@ The parameter file has one `key: value` per line, and `#` starts a comment. Unkn
 | `pixel` | length > 0 | `0.05` | `.obs` files, `centres` and `height`: side of the pixel, in the length unit of the file. The grid fits the box exactly. |
 | `grain` | length > 0 | `1` | `.obs` files: grain diameter *d*. |
 | `clearance` | length ≥ 0 | *R* + *d*/2 (`height`, `height_exact`), 0 (`centres`) | `.obs` files: smallest distance from a grain centre to an obstacle centre. |
-| `min_persistence` | length ≥ 0 | `0` | `.obs` files: drop bars shorter than this (essential bars are kept). `height_exact` and `rips` ignore it. |
+| `min_persistence` | length ≥ 0 | `0` | `.obs` files: drop bars shorter than this (essential bars are kept). `height_exact` and `rips` ignore it. `field`: drops nothing; only sets the threshold of the `h0_n_above` and `h1_n_above` columns of the summary, in the units of the field. |
 | `max_radius` | length ≥ 0 | `0` (1.5 × the mean spacing √(*L*<sub>*x*</sub>*L*<sub>*y*</sub>/*N*)) | `rips` only: largest radius of the complex (edges up to twice that). |
 | `rips_points` | `obstacles`, `free` | `obstacles` | `rips` on a lattice map: the points are the obstacle sites or the free sites. |
+| `field_direction` | `superlevel`, `sublevel` | `superlevel` | `field` only: sets {*f* ≥ *t*} filtered from high to low *t*, or {*f* ≤ *t*} from low to high. |
+| `field_periodic` | `none`, `x`, `y`, `xy` | `none` | `field` only: which pairs of opposite edges are identified. It replaces `periodic`, which `field` ignores. |
+| `field_betti_levels` | integer, 0 or ≥ 2 | `0` | `field` only: thresholds of `betti.csv`. 0 = every distinct value of the field, *N* = *N* equally spaced values from the first to the last level of the filtration. |
 | `num_threads` | integer ≥ 0 | `0` | Maps processed in parallel; `0` = all CPUs available to the process, which respects the affinity set by Slurm. The results of all maps are kept in memory and written at the end, so split very large batches (the Rips bars of a 240 × 240 map take about 5 MB). |
 | `bars_file`, `betti_file`, `summary_file` | path, or empty | `bars.csv`, `betti.csv`, `summary.csv` | Outputs. An empty value skips the file, and directories are created. |
 
@@ -211,6 +215,7 @@ The format is detected from the content of the file, not from its extension.
 | PGM, plain (`P2`) or raw (`P5`), 8 or 16 bit | magic number | value *v* with 2*v* ≤ maxval (dark) if `obstacle: dark`, otherwise the light ones |
 | chasers map | first line `# chasers-map` | `#` (free `.`); `key: value` header up to `---`, checked against the `L` and `n_obs` keys |
 | text | anything else | `#` or `1` (free `.` or `0`); whitespace ignored, lines starting with `%` are comments |
+| scalar field | first line `# format: field 1` | none: a real-valued field, needs `filtration: field` (see [Scalar fields](#scalar-fields-field)) |
 | hyperGalton2D `.obs` | first line `# format: 1` | discs of radius `R` at the listed centres; needs `filtration: centres`, `height`, `height_exact` or `rips` (the first three need an `.obs` file; `rips` also takes lattice maps) |
 
 The `.obs` format is that of hyperGalton2D (`docs/formats/obstacles-format.pdf` there): a header of `# key: value` lines, then one `x y` centre per line. `persistence2D` reads `Lx`, `Ly`, `R`, `boundary` (`periodic_x` or `walls_x`) and, if present, checks `n_obstacles` against the number of rows; it does not verify the digest. [`examples/pair.obs`](examples/pair.obs) is a minimal file.
@@ -222,6 +227,7 @@ Row *y* = 0 is the first row of the file, the top of the image. The site (*x*, *
 ## Outputs
 
 Every CSV file starts with two `#` lines, the program version with a description and the options used, followed by a header row. `pandas.read_csv(path, comment="#")` reads them, and so do the helpers in `scripts/p2d.py`. Missing values are `nan`, infinite deaths are `inf`.
+The last columns of `summary.csv` are `error`, `f_min`, `f_max`, `f_mean`, `h0_n_above`, `h1_n_above`; the last five are filled only by `field` (and are `nan` otherwise). 1.0 files have the same columns without the last five, so a reader that goes by position keeps working.
 
 **`bars.csv`**: one row per persistence interval.
 
@@ -262,8 +268,12 @@ For `height` and `height_exact` the filtration is by increasing height, so `birt
 | `h0_total`, `h0_entropy` | total persistence and persistence entropy of the finite H₀ bars |
 | `h1_*` | the same for H₁ |
 | `error` | empty, or why the map could not be analysed |
+| `f_min`, `f_max`, `f_mean` | `field` only (`nan` otherwise): range and mean of the field over the domain |
+| `h0_n_above`, `h1_n_above` | `field` only (`nan` otherwise): finite bars with persistence > `min_persistence` |
 
 For continuum filtrations (`format` is `obs-height`, `obs-height-exact`, `obs-centres` or `obs-rips`) `betti.csv` has only its header, and `summary.csv` fills only what applies: `nx`, `ny` and `n_free` (pixels in the filtration, 0 for `height_exact`), `phi` (fraction of pixels outside it) and the `h0_*` and `h1_*` statistics of the bars. The columns about the torus and the corridor width (`w_*`, `d_max`, `beta*`, `wrap_dim`, `r_*`, `branching`) are `nan` or 0.
+
+For `field` (`format` is `field-superlevel` or `field-sublevel`) the columns have the meanings given in [Scalar fields](#scalar-fields-field).
 
 The distance field itself is not written. It is cheap to recompute: `scripts/plot_persistence.py` does it for display.
 
@@ -291,7 +301,13 @@ img = p2d.persistence_image(b.diagram(0), p2d.image_grid(1, 4, 0, 3, 20), sigma=
 
 Persistence images computed on a common grid can be compared across maps or fed to a regression.
 
-`read_bars` and `read_summary` also read the outputs of the continuum filtrations (the extra columns of `bars.csv` are ignored; read them with `pandas.read_csv(path, comment="#")` to get `x, y, xs, ys`). `read_map`, `width_field`, `plot_persistence.py` and `compare_maps.py` are for binary maps and do not read `.obs` files.
+`read_bars` and `read_summary` also read the outputs of the continuum and field filtrations (for these, `Bars.x, .y, .xs, .ys` hold the positions of the birth and death cells; they are `None` for maps). `read_map`, `width_field`, `plot_persistence.py` and `compare_maps.py` are for binary maps and do not read `.obs` files.
+
+`p2d.write_field(path, array, pixel, x0, y0, **provenance)` writes a NumPy array in the [field format](#scalar-fields-field) and `p2d.read_field(path)` reads it back (array and header):
+
+```python
+p2d.write_field("f0001.txt", density, pixel=0.1, x0=0.0, y0=0.0, run="exp3", frame=1)   # density[y, x], row 0 = lowest y
+```
 
 **[`scripts/plot_persistence.py`](scripts/plot_persistence.py)** runs `persistence2D` on one map and draws the four-panel figure shown above: the map, the persistence diagram, the Betti curves and the wrap dimension.
 
@@ -470,6 +486,62 @@ max_radius: 3
 
 On a 120 × 120 chasers map with obstacle fraction 0.4 (5760 obstacles), `max_radius: 3` takes 1.0 s and 320 MB on one thread. All H₁ classes are filled, the two torus generators aside, and the default radius (2.37) leaves one unfilled. Radii 4 and 5 give the same bars and cost 2.7 s / 1 GB and 7.3 s / 3.3 GB.
 
+## Scalar fields: `field`
+
+`filtration: field` takes the persistent homology of any real-valued function *f* on the lattice, not of a binary map: a particle density, a height map, a smoothed obstacle density, a probability. The program needs no obstacles and computes no distances. The input is a plain-text file whose first line is `# format: field 1`:
+
+```
+# format: field 1
+# nx: 5
+# ny: 3
+# pixel: 0.1
+# x0: 2.0
+# y0: -1.0
+# run: exp3
+# seed: 17
+0.0  0.1  0.2  0.1  0.0
+0.1  0.9  0.5  0.8  0.1
+nan  0.1  0.2  0.1  nan
+```
+
+- `nx`, `ny` (integers ≥ 2), `pixel` (the pixel side, > 0) and `x0`, `y0` (the physical *x* of the left edge and *y* of the bottom edge) are required. Any other `# key: value` line is provenance: it is kept in order by the reader and ignored by the computation.
+- Then come *n*<sub>*y*</sub> rows of *n*<sub>*x*</sub> whitespace-separated numbers. **The first data row is the lowest *y*** (row index 0), unlike the map formats, where the first row is the top of the image. The pixel (*i*, *j*) has its centre at (`x0` + (*i* + ½) `pixel`, `y0` + (*j* + ½) `pixel`).
+- `nan` (or `NaN`) marks a cell outside the domain. `inf` is an error.
+- The reader is strict: it rejects a first line other than `# format: field 1`, a missing or repeated key, an `nx` or `ny` that does not match the rows (a transposed array fails here unless the field is square), a row with the wrong number of values, more or fewer rows than `ny`, a token that is not a number, a header line after the data, and a field that is entirely `nan`.
+
+The field above has two peaks: the program reports an essential H₀ bar born at 0.9 and a finite one, 0.8 → 0.5 (the second peak joins the taller one through the 0.5 pixel), and no loop. The two `nan` cells of the last row (the top row of the image) are outside the domain.
+
+[`examples/field_landscape.txt`](examples/field_landscape.txt) and [`examples/field.in`](examples/field.in) are an example (two Gaussian bumps and a ring ridge), made by `scripts/make_examples.py`. Run it with `./build/persistence2D examples/field.in`.
+
+### What is computed
+
+With `field_direction: superlevel` the filtration is *V*<sub>*t*</sub> = {*f* ≥ *t*}, from the highest *t* down: a class is born at the value where it appears and dies at a lower value, so **birth > death**, and the persistence is birth − death. With `sublevel` it is {*f* ≤ *t*} from the lowest *t* up, and birth < death. In both cases births and deaths are values of the field, in its units, and `persistence` is positive. The superlevel filtration of *f* is the sublevel filtration of −*f* with the sign of births and deaths flipped; the code does exactly that (it negates the values for GUDHI) and the tests check the identity.
+
+- **H₀** of the superlevel sets: one bar per peak, born at its height and dying at the saddle value where it joins a higher peak; the highest peak of each connected component of the domain is essential. For `sublevel`, the same for the minima (the pits).
+- **H₁**: a loop of the set closes at its weakest point and fills when the lowest cell in the hole enters. A ring ridge gives one superlevel H₁ bar, from the weakest value of the ring down to the value at its centre. Sublevel sets of a bump have a loop around the peak, born when the sublevel set closes around it and dying at the maximum.
+- **Essential classes** never die within the domain. `wraps` is 1 for the essential H₁ classes that survive even when the `nan` cells are filled in: with `field_periodic` they are the loops that wind around the cylinder or the torus.
+
+**Complex.** It is the top-cell construction (the T-construction of Bleile *et al.* [[5]](#ref-bleile), the same as `connectivity: 8`): the pixels are the top-dimensional cells of a cubical complex, and *V*<sub>*t*</sub> is the closed union of the squares of the pixels with *f* ≥ *t*. An edge or a vertex enters with the first pixel that contains it, that is, its value is the maximum of *f* over the pixels around it (superlevel) or the minimum (sublevel). Two pixels that touch at a corner are therefore connected: in a 2 × 2 block with only the two diagonal pixels in *V*<sub>*t*</sub>, they form one component. This is the usual convention for images. The V-construction (values on the vertices, 4-connectivity) is not offered for fields.
+
+**Boundary.** Open by default. `field_periodic: x` identifies the left and right edges (a cylinder, as in a channel periodic in *x*), `y` the bottom and top ones, `xy` both (a torus); a periodic direction needs at least 3 pixels. Unlike the maps, there is no `periodic: true` default: the key `periodic` is ignored by `field`.
+
+**Masked domain.** The pixels with `nan` are not in the complex, and the domain may be non-convex. The domain's own topology is part of the answer: a `nan` hole surrounded by finite values is a hole of the domain, so it is reported as one **essential H₁ class** (not wrapping), born when the finite pixels around it close; a notch at the border creates none, and a `nan` column that splits the domain gives two essential H₀ classes. The `nan` cells enter the filtration last, at a sentinel above all values, and a class that dies there is essential. Classes of the `nan` regions themselves (born at the sentinel) are dropped.
+
+**Outputs.** The three CSV files have the usual columns.
+- `bars.csv`: `birth`, `death`, `persistence` in the units of the field, and the positions `x`, `y` (birth) and `xs`, `ys` (death; `nan` if essential): the centre of a pixel whose value is the birth (death) value, in physical units, so that the peak of an H₀ bar and the saddle where it dies can be located. When several pixels around the cell share the value, the first in row order is reported. With a periodic direction the coordinate is reduced into the box. **All bars are written, including the many of tiny persistence that noise produces.**
+- `betti.csv`: *r* is the threshold *t* (decreasing for `superlevel`, increasing for `sublevel`), at every distinct value of the field or at `field_betti_levels` equally spaced values; `beta0`, `beta1` are the Betti numbers of *V*<sub>*t*</sub>, and `wraps` the number of wrapping classes born by *t*.
+- `summary.csv`: `nx`, `ny`; `n_free` = pixels in the domain; `phi` = fraction of `nan` cells; `f_min`, `f_max`, `f_mean` over the domain; `beta0`, `beta1` of the whole domain (the last level); `wrap_dim`; `r_wrap1`, `r_star`: the values at which the first and the second wrapping class are born; `branching` = `beta1 / n_free`; for H₀ and H₁, the usual `h*_n` (finite bars), `h*_essential`, `h*_per_free`, the median, 0.9 quantile and maximum persistence, `h*_total` (total persistence, the sum of the finite persistences) and `h*_entropy` (persistent entropy of the finite bars), plus **`h*_n_above`**, the number of finite bars with persistence > `min_persistence`. The `w_*` and `d_max` columns are `nan` or 0.
+
+Since the persistent entropy and the total persistence are sums over all the finite bars, they depend on the noise floor. Compare images with the same `min_persistence` in `h*_n_above`, or filter `bars.csv` yourself before computing statistics.
+
+### Cost and validation
+
+A 300 × 300 field takes 70 to 110 ms on one core for reading and analysing it, and 90 to 150 ms of wall time with the bars and Betti curves written (a smooth field, a noisy one and white noise; Ryzen 5 5600X, `-O3 -march=native`). 60 noisy fields of 300 × 300 take 5 s on one thread and 0.9 s on the 12 threads of the machine. Two practical points for a large series of images:
+- `betti.csv` has one row per distinct value of the field, up to 90 000 rows for a 300 × 300 image. Set `betti_file:` empty, or `field_betti_levels: 100`, if the curves are not needed.
+- The results of all images are kept in memory until the end, about 6 MB per noisy 300 × 300 field. Process a few hundred images per run.
+
+`tests/test_persistence2D.cpp` checks hand-computable fields (one bump, two bumps with a saddle, a ring ridge, the effect of the corner contact, the `nan` cases above, the seam in a periodic direction, the wrapping loop of a cylinder, the Betti numbers (1, 2, 1) of a torus, superlevel against sublevel of the negated field) and the strict reader. `tests/test_field_crosscheck.py` compares the program, on 20 random smooth fields (half of them with a `nan` mask) and five direction and boundary settings, with code written independently: H₀ by a union-find with the elder rule (identical finite bars and essential births), the Euler characteristic β₀ − β₁ (+ β₂ of a whole torus) at thousands of levels against a direct count of vertices, edges and squares, and the position of every bar.
+
 ## Performance
 
 Measurements are on one core of a Ryzen 5 5600X, with obstacle fraction 0.4, `signed` filtration and L1 distance. The `free` filtration takes about the same time.
@@ -490,11 +562,12 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 - **`signed` mode has a gap at zero.** Free widths are ≥ 1 and wall thicknesses are ≥ 1, so there is no level *r* = 0. A bar that dies inside a wall of thickness *d* has persistence *r*<sub>*b*</sub> + *d*. Crossing the thinnest wall, from *r* = 1 to *r* = −1, already adds 2.
 - **Open boundaries** have no wrapping classes, so *r*\* and *r*<sub>wrap1</sub> are `nan`. Use `boundary_obstacle: true` when the frame of the image is a physical wall. Without it, the free space near the frame is as wide as its distance to the nearest obstacle inside the image.
 - **Continuum filtrations on a grid** (`centres`, `height`) are as accurate as the `pixel`; for V traps and their barriers prefer `height_exact`.
+- **Scalar fields** are filtered on the values you give. Noise makes thousands of bars of tiny persistence (a white-noise 300 × 300 field has about 10 000 finite H₀ bars and 18 000 H₁ bars); the entropy and the total persistence include all of them, so smooth the field or use `h*_n_above` with a `min_persistence` above the noise. Equal values (plateaus, quantised images) give bars of zero length, which are not reported. H₁ and the positions of a field depend on the pixel connectivity, which is fixed (corner contacts connect, see [Scalar fields](#scalar-fields-field)). The `nan` hole of a domain is an essential H₁ class.
 - **The top dimension.** GUDHI's persistent cohomology skips the top dimension of the complex unless asked. `persistence2D` asks, so that the whole torus has β = (1, 2, 1).
 
 ## Tests
 
-`ctest --test-dir build` runs two suites.
+`ctest --test-dir build` runs three suites.
 
 `tests/test_persistence2D.cpp` holds the unit tests:
 - **Hand-computable topology:** empty torus β = (1, 2, 1), open square β = (1, 0, 0), punctured torus with *r*\* = *L*/2, the blocks pattern (β₁ = blocks + 1, *r*\* = half the channel), a wall with *r*\* = −2, and a checkerboard that separates 4- from 8-connectivity.
@@ -506,17 +579,22 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 - **Rips on lattice maps:** the minimum image in y, a ring of 8 obstacles around a free site (one H₁ bar [1/2, 1)), `rips_points: free` as the complement, periodic and open clouds of the same map.
 - **Rips:** a pair (bar `[0, 1/2)`, death at the midpoint); the minimum image across *x* = 0 and its absence with `walls_x`; a unit square (H₁ `[1/2, √2/2)`, and essential if truncated below); a triangular lattice (all H₀ bars die at *a*/2, no finite H₁, one loop around the cylinder); H₀ against Prim's minimum spanning tree on 120 random points; the errors.
 
+- **Scalar fields:** hand-computed bumps, saddles, a ring, masked domains, periodic directions, the duality between superlevel and sublevel, the strict reader and the parameters (see [Scalar fields](#scalar-fields-field)).
+
+`tests/test_field_crosscheck.py` is the independent check of `filtration: field`: a union-find for H₀, a direct Euler-characteristic count and the bar positions, on 20 random fields (see above).
+
 `tests/test_cli.py` is the end-to-end test of the executable and the Python scripts:
 - the values of the examples above;
 - error handling and exit codes;
 - `obstacle: light`;
 - the readers and figure script in `scripts/`;
-- the continuum filtrations and `rips` on a small `.obs` file, and the errors for a mismatch between the file and the filtration.
+- the continuum filtrations and `rips` on a small `.obs` file, and the errors for a mismatch between the file and the filtration;
+- `filtration: field` on a field written by `p2d.write_field`, the example field, and the errors.
 
 ## Roadmap
 
 - **Smoothed-field filtration:** superlevel sets of the local obstacle density averaged with a kernel of width σ, to resolve shape at scales of a few sites where the width filtration has too few levels.
-- **User-provided scalar fields:** sublevel or superlevel persistence of any field given on the lattice.
+- **User-provided scalar fields:** done in 1.1.0 (`filtration: field`, see [above](#scalar-fields-field)). Pending: the V-construction (4-connectivity) for fields, and Betti curves of a user-chosen list of thresholds.
 - **Component and loop statistics at *r* = 1:** size distributions of the free clusters and of the loops.
 - **`height_exact` extensions:** H₁ with the winding classes told apart, and the `walls_x` boundary.
 - **Point-pattern persistence, in two steps:**

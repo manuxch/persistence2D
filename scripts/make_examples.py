@@ -6,15 +6,21 @@
   random_phi0.40.pgm   128 x 128, independent obstacles with probability 0.40, plain PGM, obstacles black
   blocks_q16.txt       64 x 64, 4 x 4 square obstacles every 16 sites (channels 12 wide), text format
   channels.map         48 x 48 chasers .map: two horizontal walls 3 sites thick, with one 2-site gap in one wall
+  field_landscape.txt  48 x 40 scalar field (pixel 0.5): two Gaussian bumps of heights 1 and 0.7 and a ring ridge of
+                       height 0.8 and radius 5; input of `filtration: field` (examples/field.in)
   porous_phi0.40.pgm   128 x 128 porous medium: Gaussian random field (correlation length 4) thresholded at
                        obstacle fraction 0.40, periodic, plain PGM, obstacles black
 
 examples/hyperuniform_phi0.40.pgm is not made here: it comes from hyperuniform2D
 (https://github.com/manuxch/hyperuniform2D) with examples/hyperuniform_phi0.40.hyper2D.in.
 """
+import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import p2d  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "examples"
 
@@ -62,6 +68,15 @@ def main() -> None:
     porous = field > np.quantile(field, 0.60)
     write_pgm(OUT / "porous_phi0.40.pgm", porous,
               "Gaussian random field, correlation length 4, thresholded at phi = 0.40, seed 20261111 (make_examples.py)")
+
+    # Scalar field in physical units (pixel 0.5, x0 = 0, y0 = 0): the pixel (i, j) has its centre at ((i + 1/2) 0.5, (j + 1/2) 0.5).
+    jj, ii = np.mgrid[0:40, 0:48]
+    xp, yp = (ii + 0.5) * 0.5, (jj + 0.5) * 0.5
+    bump = lambda h, cx, cy, s: h * np.exp(-((xp - cx) ** 2 + (yp - cy) ** 2) / (2 * s**2))
+    ring = 0.8 * np.exp(-((np.hypot(xp - 17.0, yp - 8.0) - 5.0) ** 2) / (2 * 0.8**2))
+    landscape = np.maximum.reduce([bump(1.0, 6.0, 12.0, 1.8), bump(0.7, 18.0, 15.5, 1.5), ring])
+    p2d.write_field(OUT / "field_landscape.txt", landscape, pixel=0.5, x0=0.0, y0=0.0,
+                    source="two bumps and a ring ridge (make_examples.py)", seed="none (deterministic)")
 
     for p in sorted(OUT.glob("*")):
         print(p.relative_to(OUT.parent))

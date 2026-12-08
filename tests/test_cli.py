@@ -3,6 +3,7 @@
 
   python3 tests/test_cli.py build/persistence2D scripts
 """
+import csv
 import math
 import subprocess
 import sys
@@ -80,6 +81,12 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
     rows = p2d.read_summary(tmp / "err.csv")
     check(r.returncode == 1 and len(rows) == 2 and rows[1]["error"] and not rows[0]["error"],
           "a missing map: exit code 1, error in its summary row, the other map analysed")
+    # Column order: the 1.0 columns keep their positions (`error` is the 32nd), the field columns come after it.
+    raw = list(csv.reader(l for l in (tmp / "err.csv").read_text().splitlines() if not l.startswith("#")))
+    new5 = ["f_min", "f_max", "f_mean", "h0_n_above", "h1_n_above"]
+    check(raw[0][31] == "error" and raw[0][32:] == new5 and raw[0][30] == "h1_entropy" and len(raw[0]) == 37
+          and all(len(row) == 37 for row in raw) and raw[2][31] and not raw[1][31] and raw[2][32:] == [""] * 5,
+          "summary.csv: error is column 32 (as in 1.0), the five field columns follow it, every row has 37 fields")
 
     print("Python scripts")
     for path, obstacle in ((examples / "random_phi0.40.pgm", "dark"), (examples / "hyperuniform_phi0.40.pgm", "light")):
@@ -112,7 +119,6 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
     obs.write_text("# format: 1\n# Lx: 10\n# Ly: 6\n# R: 0.2\n# boundary: periodic_x\n# n_obstacles: 2\n4.5 3\n5.5 3\n")
     r = run(tmp, "filtration: height\npixel: 0.05\nbars_file: h/bars.csv\nbetti_file:\nsummary_file: h/summary.csv\n", obs)
     check(r.returncode == 0, f"height on a .obs file ({r.stderr.strip()})")
-    import csv
     rows = list(csv.DictReader(l for l in (tmp / "h/bars.csv").read_text().splitlines() if not l.startswith("#")))
     trap = [x for x in rows if x["dim"] == "0" and x["essential"] == "0"]
     check(len(trap) == 1 and abs(float(trap[0]["persistence"]) - 0.21) < 0.06 and "xs" in rows[0],
@@ -145,6 +151,53 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
     rf = p2d.read_summary(tmp / "rf.csv")[0] if r.returncode == 0 else {}
     check(r.returncode == 0 and rf.get("format") == "text-rips-free" and rf["h0_essential"] == 1,
           "rips_points: free on the blocks map: the free sites form one component")
+
+    print("scalar field (filtration: field)")
+    import numpy as np
+    yy, xx = np.mgrid[0:12, 0:20]
+    fld = np.exp(-((xx - 5) ** 2 + (yy - 6) ** 2) / 6.0) + 0.5 * np.exp(-((xx - 14) ** 2 + (yy - 5) ** 2) / 6.0)
+    fld[0, 0] = np.nan
+    p2d.write_field(tmp / "bumps.txt", fld, pixel=0.1, x0=2.0, y0=1.0, run="cli-test", seed=3)
+    r = run(tmp, "filtration: field\nbars_file: fb/bars.csv\nbetti_file: fb/betti.csv\nsummary_file: fb/summary.csv\n", tmp / "bumps.txt")
+    check(r.returncode == 0, f"field: exit code 0 ({r.stderr.strip()})")
+    fb = p2d.read_bars(tmp / "fb/bars.csv")[str(tmp / "bumps.txt")]
+    fs = p2d.read_summary(tmp / "fb/summary.csv")[0]
+    check(fs["format"] == "field-superlevel" and fs["n_free"] == 239 and fb.x is not None and fs["h0_essential"] == 1 and fs["h0_n"] == 1,
+          "field: two bumps -> one essential and one finite H0 bar; format and n_free in the summary")
+    low = fb.diagram(0)[0]
+    check(low[0] > low[1] and abs(low[0] - np.nanmax(fld[:, 10:])) < 1e-15 and 0 < fs["h0_pers_max"] < 0.5,
+          "field: the finite bar is born at the lower peak and dies below it (superlevel: birth > death)")
+    fx = (fb.x[~fb.essential][0] - 2.0) / 0.1, (fb.y[~fb.essential][0] - 1.0) / 0.1
+    check(abs(fx[0] - 14.5) <= 1 and abs(fx[1] - 5.5) <= 1, "field: birth position at the lower peak, in physical units")
+    betti = p2d.read_betti(tmp / "fb/betti.csv")[str(tmp / "bumps.txt")]
+    check(betti["r"][0] == np.nanmax(fld) and betti["beta0"].max() == 2 and betti["beta0"][-1] == 1, "field: betti.csv from the highest value down; beta0 = 2 at most")
+    r = run(tmp, "filtration: field\nfield_direction: sublevel\nbars_file:\nbetti_file: fb/betti_sub.csv\nsummary_file: fb/summary_sub.csv\n", tmp / "bumps.txt")
+    bs = p2d.read_betti(tmp / "fb/betti_sub.csv")[str(tmp / "bumps.txt")]
+    check(r.returncode == 0 and bs["r"][0] == np.nanmin(fld) and np.all(np.diff(bs["r"]) > 0), "field: sublevel runs from the lowest value up")
+    r = run(tmp, "filtration: free\n", tmp / "bumps.txt")
+    check(r.returncode == 1 and "needs filtration field" in r.stderr, "a field file with filtration free is an error")
+    r = run(tmp, "filtration: field\n", examples / "blocks_q16.txt")
+    check(r.returncode == 1 and "needs a '# format: field 1' file" in r.stderr, "filtration field on a text map is an error")
+    (tmp / "bad.txt").write_text("# format: field 1\n# nx: 3\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n1 2 3\n4 5\n")
+    r = run(tmp, "filtration: field\nbars_file:\nbetti_file:\nsummary_file: fb/bad.csv\n", tmp / "bad.txt", tmp / "bumps.txt")
+    rows = p2d.read_summary(tmp / "fb/bad.csv")
+    check(r.returncode == 1 and "nx = 3" in rows[0]["error"] and not rows[1]["error"], "a malformed field: exit code 1, error in its row, the other file analysed")
+    r = run(tmp, "filtration: field\nmin_persistence: 0.1\nbars_file: fe/bars.csv\nbetti_file:\nsummary_file: fe/summary.csv\n",
+            examples / "field_landscape.txt")
+    fe = p2d.read_summary(tmp / "fe/summary.csv")[0]
+    check(r.returncode == 0 and fe["h0_n_above"] == 2 and fe["h1_n_above"] == 1 and fe["h0_essential"] == 1 and fe["h0_n"] > 2,
+          "example field_landscape.txt: 2 H0 bars and 1 H1 bar above min_persistence 0.1, the pixel noise kept in the bars")
+    a, meta = p2d.read_field(tmp / "bumps.txt")
+    check(np.array_equal(np.isnan(a), np.isnan(fld)) and np.array_equal(a[~np.isnan(a)], fld[~np.isnan(fld)]) and meta["run"] == "cli-test"
+          and meta["pixel"] == 0.1 and meta["x0"] == 2.0 and meta["nx"] == 20, "write_field / read_field round trip, provenance kept")
+    for label, arr, kw in (("an all-nan array", np.full((4, 4), np.nan), {}), ("an infinite value", np.array([[1.0, np.inf], [0, 1]]), {}),
+                           ("a 1D array", np.ones(5), {}), ("pixel = 0", np.ones((4, 4)), {"pixel": 0.0}),
+                           ("a reserved provenance key", np.ones((4, 4)), {"nx": 3})):
+        try:
+            p2d.write_field(tmp / "x.txt", arr, **{"pixel": 1.0, **kw})
+            check(False, f"write_field rejects {label}")
+        except ValueError:
+            check(True, f"write_field rejects {label}")
 
 
 print("all checks passed" if not failures else f"{failures} check(s) failed")

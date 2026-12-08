@@ -8,6 +8,9 @@ Needs only NumPy. Import it from another directory with
     b = bars["examples/random_phi0.40.pgm"]
     b.diagram(1)                                                   # (n, 2) finite (birth, death) pairs of H1
     img = p2d.persistence_image(b.diagram(0), grid=p2d.image_grid(1, 4, 0, 3, 20), sigma=0.25)
+
+Scalar fields (filtration: field): p2d.write_field("f.txt", array, pixel=0.1, x0=0, y0=0, run="a1") writes a numpy array
+[y, x] (row 0 = lowest y, nan = outside the domain) in the input format; p2d.read_field("f.txt") reads it back.
 """
 from __future__ import annotations
 
@@ -82,6 +85,66 @@ def read_map(path: str | Path, obstacle: str = "dark") -> np.ndarray:
     return np.array(rows, dtype=bool)
 
 
+# ------------------------------------------------------------------------------------------ scalar fields
+
+_FIELD_MAGIC = "# format: field 1"
+_FIELD_RESERVED = {"format", "nx", "ny", "pixel", "x0", "y0"}
+
+
+def write_field(path: str | Path, array, pixel: float, x0: float = 0.0, y0: float = 0.0, **provenance) -> None:
+    """Writes a 2D array [y, x] in the `# format: field 1` input format of `filtration: field`.
+
+    Row 0 of the array is the lowest y (the bottom edge of the image is at physical y0, the left edge at x0, and
+    `pixel` is the pixel side in physical units). nan marks cells outside the domain. Extra keyword arguments are
+    written as `# key: value` provenance lines (kept by the program, ignored by the computation). Values are
+    written with 17 significant digits, so they read back exactly.
+    """
+    a = np.asarray(array, dtype=float)
+    if a.ndim != 2 or min(a.shape) < 2:
+        raise ValueError("the field must be a 2D array of at least 2 x 2")
+    if np.isinf(a).any():
+        raise ValueError("infinite values are not allowed (use nan for cells outside the domain)")
+    if np.isnan(a).all():
+        raise ValueError("every cell is nan")
+    if not (math.isfinite(pixel) and pixel > 0 and math.isfinite(x0) and math.isfinite(y0)):
+        raise ValueError("pixel must be positive and x0, y0 finite")
+    lines = [_FIELD_MAGIC, f"# nx: {a.shape[1]}", f"# ny: {a.shape[0]}", f"# pixel: {pixel!r}",
+             f"# x0: {float(x0)!r}", f"# y0: {float(y0)!r}"]
+    for k, v in provenance.items():
+        if k in _FIELD_RESERVED or ":" in k or not k.strip():
+            raise ValueError(f"provenance key '{k}' is reserved or malformed")
+        if "\n" in str(v):
+            raise ValueError(f"provenance value of '{k}' has a newline")
+        lines.append(f"# {k}: {v}")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+        np.savetxt(fh, a, fmt="%.17g")
+
+
+def read_field(path: str | Path) -> tuple[np.ndarray, dict]:
+    """Reads a `# format: field 1` file: (array [y, x], header dict with nx, ny, pixel, x0, y0 and provenance)."""
+    meta: dict = {}
+    with open(path) as fh:
+        if fh.readline().strip() != _FIELD_MAGIC:
+            raise ValueError(f"{path}: not a '{_FIELD_MAGIC}' file")
+        for line in fh:
+            if not line.startswith("#"):
+                break
+            if ":" in line:
+                k, v = line[1:].split(":", 1)
+                meta[k.strip()] = v.strip()
+    a = np.loadtxt(path, comments="#", ndmin=2)
+    for k in ("nx", "ny"):
+        meta[k] = int(meta[k])
+    for k in ("pixel", "x0", "y0"):
+        meta[k] = float(meta[k])
+    if a.shape != (meta["ny"], meta["nx"]):
+        raise ValueError(f"{path}: {a.shape} values, header says ({meta['ny']}, {meta['nx']})")
+    return a, meta
+
+
 # ---------------------------------------------------------------------------------------------- CSV files
 
 
@@ -98,6 +161,11 @@ class Bars:
     death: np.ndarray        # inf for essential classes
     essential: np.ndarray    # bool
     wraps: np.ndarray        # bool
+    # Continuum and field filtrations only: position of the birth cell and of the death cell (nan if essential).
+    x: np.ndarray | None = None
+    y: np.ndarray | None = None
+    xs: np.ndarray | None = None
+    ys: np.ndarray | None = None
 
     def diagram(self, dim: int, essential: bool = False) -> np.ndarray:
         """(n, 2) array of (birth, death) of dimension `dim`: finite bars, or essential ones (death = inf)."""
@@ -114,6 +182,9 @@ def read_bars(path: str | Path) -> dict[str, Bars]:
         c["death"].append(float(r["death"]))
         c["essential"].append(r["essential"] == "1")
         c["wraps"].append(r["wraps"] == "1")
+        for k in ("x", "y", "xs", "ys"):
+            if k in r:
+                c.setdefault(k, []).append(float(r[k]))
     return {f: Bars(**{k: np.array(v) for k, v in c.items()}) for f, c in cols.items()}
 
 

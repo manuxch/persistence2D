@@ -13,7 +13,7 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
 }  // namespace
 
-DimSummary summarize_dim(const std::vector<Bar>& bars, int dim, std::size_t n_free) {
+DimSummary summarize_dim(const std::vector<Bar>& bars, int dim, std::size_t n_free, double threshold) {
     DimSummary s;
     std::vector<double> p;
     for (const auto& b : bars) {
@@ -22,6 +22,7 @@ DimSummary summarize_dim(const std::vector<Bar>& bars, int dim, std::size_t n_fr
         p.push_back(b.persistence());
     }
     s.n_finite = static_cast<int>(p.size());
+    if (threshold >= 0) s.n_above = static_cast<int>(std::count_if(p.begin(), p.end(), [&](double x) { return x > threshold; }));
     s.per_free = n_free ? static_cast<double>(p.size()) / static_cast<double>(n_free) : kNaN;
     if (p.empty()) {
         s.pers_median = s.pers_q90 = s.pers_max = kNaN;
