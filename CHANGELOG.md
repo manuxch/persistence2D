@@ -4,13 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## [1.0.0] - 2026-12-03
-
-- Release with DOI.
-
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-08
+## [1.1.0] - 2026-12-08
 
 ### Added
 
@@ -26,7 +22,8 @@ All notable changes to this project are documented here. The format follows
   pixels in physical units; Betti curves by a sweep (not by scanning the bars at every level).
 - `summary.csv`: the columns `f_min`, `f_max`, `f_mean` (range and mean of the field over the domain) and
   `h0_n_above`, `h1_n_above` (finite bars with persistence > `min_persistence`; for `field`, `min_persistence` drops no
-  bar), before `error`. They are `nan` for the other filtrations.
+  bar), after `error`, at the end of the row, so that readers of 1.0.0 files that go by position keep working. They are
+  `nan` for the other filtrations.
 - Python: `p2d.write_field(path, array, pixel, x0, y0, **provenance)` and `p2d.read_field(path)`; `Bars` carries
   `x`, `y`, `xs`, `ys` when the file has them.
 - Tests: hand-computed fields (a bump, two bumps and a saddle, a ring ridge, `nan` holes, notches and splits,
@@ -38,7 +35,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- `summary.csv` has five more columns (see above); the existing ones keep their names and order.
+- `summary.csv` has five more columns (see above); the existing ones keep their names and positions. Files of 1.0.0
+  have the same columns without the last five.
+
+### Fixed
+
+- The program reported 0.4.2 in the 1.0.0 release (`project(... VERSION)` in `CMakeLists.txt` had not been updated);
+  `--version` and the `#` header lines of the CSV files now carry the right version.
+
+## [1.0.0] - 2026-12-03
+
+- Release with DOI.
 
 ## [0.4.2] - 2026-11-15
 

@@ -227,7 +227,7 @@ Row *y* = 0 is the first row of the file, the top of the image. The site (*x*, *
 ## Outputs
 
 Every CSV file starts with two `#` lines, the program version with a description and the options used, followed by a header row. `pandas.read_csv(path, comment="#")` reads them, and so do the helpers in `scripts/p2d.py`. Missing values are `nan`, infinite deaths are `inf`.
-The columns of `summary.csv` end with `f_min`, `f_max`, `f_mean`, `h0_n_above`, `h1_n_above`, `error`; the first five are filled only by `field` (and are `nan` otherwise). Version 0.4 files have the same columns without them.
+The last columns of `summary.csv` are `error`, `f_min`, `f_max`, `f_mean`, `h0_n_above`, `h1_n_above`; the last five are filled only by `field` (and are `nan` otherwise). 1.0 files have the same columns without the last five, so a reader that goes by position keeps working.
 
 **`bars.csv`**: one row per persistence interval.
 
@@ -268,6 +268,8 @@ For `height` and `height_exact` the filtration is by increasing height, so `birt
 | `h0_total`, `h0_entropy` | total persistence and persistence entropy of the finite H₀ bars |
 | `h1_*` | the same for H₁ |
 | `error` | empty, or why the map could not be analysed |
+| `f_min`, `f_max`, `f_mean` | `field` only (`nan` otherwise): range and mean of the field over the domain |
+| `h0_n_above`, `h1_n_above` | `field` only (`nan` otherwise): finite bars with persistence > `min_persistence` |
 
 For continuum filtrations (`format` is `obs-height`, `obs-height-exact`, `obs-centres` or `obs-rips`) `betti.csv` has only its header, and `summary.csv` fills only what applies: `nx`, `ny` and `n_free` (pixels in the filtration, 0 for `height_exact`), `phi` (fraction of pixels outside it) and the `h0_*` and `h1_*` statistics of the bars. The columns about the torus and the corridor width (`w_*`, `d_max`, `beta*`, `wrap_dim`, `r_*`, `branching`) are `nan` or 0.
 
@@ -592,7 +594,7 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 ## Roadmap
 
 - **Smoothed-field filtration:** superlevel sets of the local obstacle density averaged with a kernel of width σ, to resolve shape at scales of a few sites where the width filtration has too few levels.
-- **User-provided scalar fields:** done in 0.5.0 (`filtration: field`, see [above](#scalar-fields-field)). Pending: the V-construction (4-connectivity) for fields, and Betti curves of a user-chosen list of thresholds.
+- **User-provided scalar fields:** done in 1.1.0 (`filtration: field`, see [above](#scalar-fields-field)). Pending: the V-construction (4-connectivity) for fields, and Betti curves of a user-chosen list of thresholds.
 - **Component and loop statistics at *r* = 1:** size distributions of the free clusters and of the loops.
 - **`height_exact` extensions:** H₁ with the winding classes told apart, and the `walls_x` boundary.
 - **Point-pattern persistence, in two steps:**

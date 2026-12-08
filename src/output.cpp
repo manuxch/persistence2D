@@ -186,11 +186,11 @@ void write_summary(const std::string& path, const std::vector<MapResult>& result
     out << "file,format,nx,ny,n_free,phi,w_max,w_mean,d_max,beta0,beta1,wrap_dim,r_wrap1,r_star,branching,"
            "h0_n,h0_essential,h0_per_free,h0_pers_median,h0_pers_q90,h0_pers_max,h0_total,h0_entropy,"
            "h1_n,h1_essential,h1_per_free,h1_pers_median,h1_pers_q90,h1_pers_max,h1_total,h1_entropy,"
-           "f_min,f_max,f_mean,h0_n_above,h1_n_above,error\n";
+           "error,f_min,f_max,f_mean,h0_n_above,h1_n_above\n";
     for (const auto& m : results) {
         out << field(m.file) << ',' << m.format << ',' << m.nx << ',' << m.ny << ',';
         if (!m.error.empty()) {
-            out << std::string(32, ',') << field(m.error) << '\n';
+            out << std::string(27, ',') << field(m.error) << std::string(5, ',') << '\n';
             continue;
         }
         const auto& s = m.summary;
@@ -201,9 +201,10 @@ void write_summary(const std::string& path, const std::vector<MapResult>& result
             out << ',' << d->n_finite << ',' << d->n_essential << ',' << num(d->per_free) << ','
                 << num(d->pers_median) << ',' << num(d->pers_q90) << ',' << num(d->pers_max) << ','
                 << num(d->total) << ',' << num(d->entropy);
+        out << ',';  // empty error
         out << ',' << num(s.f_min) << ',' << num(s.f_max) << ',' << num(s.f_mean);
         for (const DimSummary* d : {&s.h0, &s.h1}) out << ',' << (d->n_above < 0 ? std::string("nan") : std::to_string(d->n_above));
-        out << ",\n";
+        out << '\n';
     }
     close_csv(out, path);
 }

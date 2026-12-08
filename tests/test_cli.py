@@ -3,6 +3,7 @@
 
   python3 tests/test_cli.py build/persistence2D scripts
 """
+import csv
 import math
 import subprocess
 import sys
@@ -80,6 +81,12 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
     rows = p2d.read_summary(tmp / "err.csv")
     check(r.returncode == 1 and len(rows) == 2 and rows[1]["error"] and not rows[0]["error"],
           "a missing map: exit code 1, error in its summary row, the other map analysed")
+    # Column order: the 1.0 columns keep their positions (`error` is the 32nd), the field columns come after it.
+    raw = list(csv.reader(l for l in (tmp / "err.csv").read_text().splitlines() if not l.startswith("#")))
+    new5 = ["f_min", "f_max", "f_mean", "h0_n_above", "h1_n_above"]
+    check(raw[0][31] == "error" and raw[0][32:] == new5 and raw[0][30] == "h1_entropy" and len(raw[0]) == 37
+          and all(len(row) == 37 for row in raw) and raw[2][31] and not raw[1][31] and raw[2][32:] == [""] * 5,
+          "summary.csv: error is column 32 (as in 1.0), the five field columns follow it, every row has 37 fields")
 
     print("Python scripts")
     for path, obstacle in ((examples / "random_phi0.40.pgm", "dark"), (examples / "hyperuniform_phi0.40.pgm", "light")):
@@ -112,7 +119,6 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
     obs.write_text("# format: 1\n# Lx: 10\n# Ly: 6\n# R: 0.2\n# boundary: periodic_x\n# n_obstacles: 2\n4.5 3\n5.5 3\n")
     r = run(tmp, "filtration: height\npixel: 0.05\nbars_file: h/bars.csv\nbetti_file:\nsummary_file: h/summary.csv\n", obs)
     check(r.returncode == 0, f"height on a .obs file ({r.stderr.strip()})")
-    import csv
     rows = list(csv.DictReader(l for l in (tmp / "h/bars.csv").read_text().splitlines() if not l.startswith("#")))
     trap = [x for x in rows if x["dim"] == "0" and x["essential"] == "0"]
     check(len(trap) == 1 and abs(float(trap[0]["persistence"]) - 0.21) < 0.06 and "xs" in rows[0],
