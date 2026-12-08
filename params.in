@@ -8,7 +8,7 @@
 
 # --- Input ------------------------------------------------------------------------------------------
 # Map files, separated by spaces. Formats are detected from the content: PBM (P1/P4), PGM (P2/P5),
-# chasers .map, or text rows of '.'/'0' (free) and '#'/'1' (obstacle).
+# chasers .map, or text rows of '.'/'0' (free) and '#'/'1' (obstacle); .obs arrangements; scalar fields (`# format: field 1`).
 input: examples/random_phi0.40.pgm examples/blocks_q16.txt examples/channels.map
 # Which pixels of PBM/PGM images are obstacles: dark (black; PGM value <= maxval/2) or light.
 # Text and .map files have fixed symbols and ignore it.
@@ -16,6 +16,7 @@ obstacle: dark
 
 # --- Filtration -------------------------------------------------------------------------------------
 # free:   superlevel sets of the corridor width w on the free sites, V_r = {free x : w(x) >= r}
+# (field: sublevel or superlevel sets of a user-provided scalar field, see below)
 # signed: continued into the obstacles with -d, d = wall thickness, down to the whole domain
 filtration: free
 # Distance used for w (and d): l1 (lattice/Manhattan, integer widths) or l2 (Euclidean)
@@ -34,6 +35,12 @@ connectivity: 4
 # clearance: 0.7           # default R + grain/2 (height) or 0 (centres)
 # min_persistence: 0       # drop bars shorter than this
 # max_radius: 0            # rips only: largest radius of the complex; 0 = 1.5 x mean spacing
+
+# --- Scalar field input (`# format: field 1` files): filtration field --------------------------------------------
+# field_direction: superlevel    # superlevel: {f >= t} from high to low t (birth > death); sublevel: {f <= t} from low to high
+# field_periodic: none           # none | x | y | xy: which pairs of opposite edges are identified (`periodic` is ignored)
+# field_betti_levels: 0          # thresholds of betti.csv: 0 = every distinct value of the field; N >= 2 = N equally spaced
+# min_persistence: 0.1           # with field: drops nothing; only sets the threshold of h0_n_above, h1_n_above in the summary
 
 # --- Run --------------------------------------------------------------------------------------------
 # Maps processed in parallel: 0 = all CPUs available to the process
