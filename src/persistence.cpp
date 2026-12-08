@@ -22,8 +22,9 @@ constexpr double kSentinel = 0.0;
 
 PersistenceResult compute_persistence(const Grid& g, const PersistenceOptions& opt) {
     if (opt.filtration == Filtration::height || opt.filtration == Filtration::centres || opt.filtration == Filtration::height_exact ||
-        opt.filtration == Filtration::rips)
-        throw std::invalid_argument("height, centres and rips are filtrations of .obs files");
+        opt.filtration == Filtration::rips ||
+        opt.filtration == Filtration::field)
+        throw std::invalid_argument("height, centres, rips and field are not filtrations of binary maps");
     if (opt.connectivity != 4 && opt.connectivity != 8)
         throw std::invalid_argument("connectivity must be 4 or 8");
     if (g.nx < 2 || g.ny < 2) throw std::invalid_argument("the lattice must be at least 2 x 2");

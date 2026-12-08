@@ -18,7 +18,8 @@ namespace {
 constexpr const char* kUsage = R"(usage: persistence2D PARAMS_FILE [MAP ...]
 
 Persistent homology of the free space of 2D binary maps (PBM/PGM, chasers .map, or text), filtered by
-corridor width: the distance w from each free site to the nearest obstacle. Writes three CSV files (see the
+corridor width: the distance w from each free site to the nearest obstacle; of continuum obstacle arrangements
+(.obs); and of user-provided scalar fields (filtration: field). Writes three CSV files (see the
 parameter file and README.md): the persistence bars, the Betti curves and one row of descriptors per map.
 
 Maps given on the command line replace the `input` key of the parameter file.
@@ -62,6 +63,13 @@ int main(int argc, char** argv) {
                 const std::string& file = p.inputs[i];
                 try {
                     const auto f = p.persistence.filtration;
+                    const bool field = p2d::is_field_file(file);
+                    if (f == p2d::Filtration::field) {
+                        if (!field) throw std::runtime_error(file + ": filtration field needs a '# format: field 1' file");
+                        results[i] = p2d::analyse_field(file, p2d::read_field(file), p.field, p.continuum.min_persistence);
+                        continue;
+                    }
+                    if (field) throw std::runtime_error(file + ": a scalar field file needs filtration field");
                     const bool obs = p2d::is_obs_file(file);
                     if (f == p2d::Filtration::height || f == p2d::Filtration::centres || f == p2d::Filtration::height_exact ||
                         (f == p2d::Filtration::rips && obs)) {

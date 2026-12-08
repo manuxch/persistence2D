@@ -1,0 +1,15 @@
+# Persistence of a scalar field: superlevel sets {f >= t} of examples/field_landscape.txt.
+#   ./build/persistence2D examples/field.in
+# The field has two Gaussian bumps (heights 1 and 0.7) and a ring ridge (height 0.8). Two finite H0 bars are
+# significant, the lower bump (0.68 -> 0.49) and the ring (0.80 -> 0.056, where it meets the tall bump), and one H1 bar,
+# the loop of the ring (0.76 -> 0). The pixelised ring also has many bars of persistence below 0.04, which
+# `min_persistence` separates in the summary (h0_n_above, h1_n_above: 2 and 1); the bars file keeps all of them.
+input: examples/field_landscape.txt
+filtration: field
+field_direction: superlevel     # superlevel (births above deaths) or sublevel
+field_periodic: none            # none, x, y or xy
+field_betti_levels: 0           # 0: Betti curves at every distinct value of the field; N >= 2: at N equally spaced values
+min_persistence: 0.1            # only counts bars in the summary (n_above); nothing is dropped
+bars_file: results/field_bars.csv
+betti_file: results/field_betti.csv
+summary_file: results/field_summary.csv

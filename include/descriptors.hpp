@@ -4,6 +4,7 @@
 #include "grid.hpp"
 #include "persistence.hpp"
 
+#include <limits>
 #include <vector>
 
 namespace p2d {
@@ -17,6 +18,7 @@ struct DimSummary {
     double pers_max = 0.0;
     double total = 0.0;          // total persistence: sum of finite persistences
     double entropy = 0.0;        // persistence entropy -sum p log p, p = persistence / total (finite bars)
+    int n_above = -1;            // finite bars with persistence > a threshold (field filtration only; -1 = not computed)
 };
 
 struct Summary {
@@ -35,6 +37,8 @@ struct Summary {
     double r_wrap1 = 0.0;
     double r_star = 0.0;
     double branching = 0.0;      // beta1 / n_free
+    // Field filtration: range and mean of the field over the domain (NaN for the other filtrations).
+    double f_min = std::numeric_limits<double>::quiet_NaN(), f_max = f_min, f_mean = f_min;
     DimSummary h0;
     DimSummary h1;
 };
@@ -42,7 +46,8 @@ struct Summary {
 // Linear-interpolation quantile (the default of numpy.quantile); q in [0, 1]. NaN for an empty sample.
 double quantile(std::vector<double> v, double q);
 
-DimSummary summarize_dim(const std::vector<Bar>& bars, int dim, std::size_t n_free);
+// threshold >= 0 also fills n_above: finite bars with persistence > threshold.
+DimSummary summarize_dim(const std::vector<Bar>& bars, int dim, std::size_t n_free, double threshold = -1.0);
 
 Summary summarize(const Grid& g, const PersistenceResult& res);
 

@@ -3,6 +3,7 @@
 #include "continuum.hpp"
 #include "descriptors.hpp"
 #include "distance.hpp"
+#include "field.hpp"
 #include "grid.hpp"
 #include "output.hpp"
 #include "params.hpp"
@@ -17,6 +18,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -670,6 +672,278 @@ void test_rips() {
     check(bad, "params: negative max_radius is an error");
 }
 
+// ---------------------------------------------------------------------------------------------- scalar fields
+
+// A field from rows in file order (row 0 = lowest y).
+FieldFile make_field(const std::vector<std::vector<double>>& rows, double pixel = 1.0, double x0 = 0.0, double y0 = 0.0) {
+    FieldFile f;
+    f.ny = rows.size();
+    f.nx = rows[0].size();
+    f.pixel = pixel;
+    f.x0 = x0;
+    f.y0 = y0;
+    for (const auto& r : rows) f.values.insert(f.values.end(), r.begin(), r.end());
+    return f;
+}
+
+std::vector<Bar> bars_of(const FieldResult& r, int dim, bool essential) {
+    std::vector<Bar> out;
+    for (const auto& b : r.bars)
+        if (b.dim == dim && b.essential == essential) out.push_back(b);
+    return out;
+}
+
+bool rejected(const std::string& text) {
+    try { parse_field(text); } catch (const std::runtime_error&) { return true; }
+    return false;
+}
+
+void test_field() {
+    std::cout << "scalar fields\n";
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    const FieldOptions sup, sub{FieldDirection::sublevel, false, false};
+
+    // One Gaussian bump: one essential H0 class, born at the maximum pixel, nothing else (superlevel). Position and
+    // physical coordinates (pixel 0.5, x0 = 10, y0 = -2) are those of the centre of the maximum pixel.
+    {
+        FieldFile f;
+        f.nx = 21; f.ny = 15; f.pixel = 0.5; f.x0 = 10; f.y0 = -2;
+        std::size_t best = 0;
+        for (std::size_t j = 0; j < f.ny; ++j)
+            for (std::size_t i = 0; i < f.nx; ++i) {
+                const double dx = (static_cast<double>(i) + 0.5) - 7.3, dy = (static_cast<double>(j) + 0.5) - 4.9;
+                f.values.push_back(std::exp(-(dx * dx + dy * dy) / 9.0));
+                if (f.values.back() > f.values[best]) best = f.values.size() - 1;
+            }
+        const auto r = compute_field(f, sup);
+        const auto e0 = bars_of(r, 0, true);
+        check(r.bars.size() == 1 && e0.size() == 1 && e0[0].birth == f.values[best], "bump: one essential H0 class, born at the maximum");
+        check(std::abs(e0[0].x - (10 + 0.5 * (static_cast<double>(best % f.nx) + 0.5))) < 1e-12 &&
+                  std::abs(e0[0].y - (-2 + 0.5 * (static_cast<double>(best / f.nx) + 0.5))) < 1e-12,
+              "bump: the birth position is the centre of the maximum pixel in physical units");
+        check(r.beta0.back() == 1 && r.beta1.back() == 0 && r.levels.front() == r.f_max && r.levels.back() == r.f_min,
+              "bump: Betti numbers (1, 0) at the lowest level; levels in decreasing order");
+        // Sublevel sets of a bump are a box with a hole: the essential component is born at the minimum (the other
+        // corners of the box are local minima, finite H0 bars), and one H1 loop around the peak dies when the peak pixel
+        // enters.
+        const auto s = compute_field(f, sub);
+        const auto s1 = bars_of(s, 1, false);
+        check(bars_of(s, 0, true).size() == 1 && bars_of(s, 0, true)[0].birth == r.f_min && s1.size() == 1 &&
+                  s1[0].death == r.f_max && s1[0].birth > r.f_min && s1[0].birth < r.f_max && s1[0].xs == e0[0].x && s1[0].ys == e0[0].y &&
+                  s.levels.front() == r.f_min && s.levels.back() == r.f_max,
+              "bump, sublevel: essential component at the minimum, one loop around the peak dying at the maximum; levels increasing");
+    }
+
+    // Two bumps of heights 1, 1/2 joined by a bridge of 1/4 over a zero background: one finite H0 bar [1/2 -> 1/4].
+    {
+        std::vector<std::vector<double>> rows(5, std::vector<double>(9, 0.0));
+        rows[2][2] = 1.0; rows[2][6] = 0.5;
+        rows[2][3] = rows[2][4] = rows[2][5] = 0.25;
+        const auto r = compute_field(make_field(rows), sup);
+        const auto fin = bars_of(r, 0, false), ess = bars_of(r, 0, true);
+        check(fin.size() == 1 && ess.size() == 1 && ess[0].birth == 1.0 && fin[0].birth == 0.5 && fin[0].death == 0.25 &&
+                  fin[0].persistence() == 0.25 && r.bars.size() == 2,
+              "two bumps: one finite H0 bar (1/2, 1/4), one essential class born at 1, no H1");
+        check(fin[0].x == 6.5 && fin[0].y == 2.5 && fin[0].ys == 2.5 && fin[0].xs >= 3.5 && fin[0].xs <= 5.5,
+              "two bumps: birth at the lower peak, death in the bridge");
+        // Betti curve: 1 at t = 1, 2 at t = 1/2, 1 at t = 1/4, 1 at 0.
+        check(r.levels == std::vector<double>({1.0, 0.5, 0.25, 0.0}) && r.beta0 == std::vector<int>({1, 2, 1, 1}),
+              "two bumps: beta0(t) = 1, 2, 1, 1");
+        // Sublevel sets of the same field: the zero background is one component, and the peaks are holes. The hole
+        // of the three-pixel-wide ridge (born at 0) is split by the bridge at 1/4: bars (0, 1) and (1/4, 1/2) of H1.
+        const auto s = compute_field(make_field(rows), sub);
+        auto s1 = bars_of(s, 1, false);
+        std::sort(s1.begin(), s1.end(), [](const Bar& a, const Bar& b) { return a.birth < b.birth; });
+        check(s.bars.size() == 3 && bars_of(s, 0, true).size() == 1 && bars_of(s, 0, true)[0].birth == 0.0 && s1.size() == 2 &&
+                  s1[0].birth == 0.0 && s1[0].death == 1.0 && s1[1].birth == 0.25 && s1[1].death == 0.5 && s1[1].xs == 6.5,
+              "two bumps, sublevel: one component at 0; H1 bars (0, 1) and (1/4, 1/2): the peaks are holes split by the bridge");
+        FieldOptions thin;
+        thin.betti_levels = 5;   // 1, 0.75, 0.5, 0.25, 0
+        const auto th = compute_field(make_field(rows), thin);
+        check(th.levels == std::vector<double>({1.0, 0.75, 0.5, 0.25, 0.0}) && th.beta0 == std::vector<int>({1, 1, 2, 1, 1}) && th.bars.size() == 2,
+              "betti_levels: equally spaced thresholds, same bars");
+        const auto m = analyse_field("m", make_field(rows), sup, 0.2);
+        const auto m2 = analyse_field("m", make_field(rows), sup, 0.25);
+        check(m.summary.h0.n_above == 1 && m2.summary.h0.n_above == 0 && m.summary.h1.n_above == 0 &&
+                  m.summary.h0.total == 0.25 && m.summary.h0.entropy == 0.0 && m.format == "field-superlevel",
+              "summary: n_above counts persistence > min_persistence; total persistence; zero entropy for one bar");
+    }
+
+    // A ring ridge around a centre pixel: the loop closes at the weakest side pixel (1/2) and the hole fills when the
+    // centre enters (1/4): one H1 bar (1/2, 1/4). A weak corner pixel does not matter: the side pixels already
+    // enclose the centre (the pixels touch at a corner: 8-connectivity of V_t).
+    {
+        std::vector<std::vector<double>> rows(7, std::vector<double>(7, 0.0));
+        for (int j = 2; j <= 4; ++j)
+            for (int i = 2; i <= 4; ++i) rows[j][i] = 1.0;
+        rows[3][3] = 0.25;
+        rows[3][2] = 0.5;   // weak side pixel
+        auto r = compute_field(make_field(rows), sup);
+        auto h1 = bars_of(r, 1, false);
+        check(h1.size() == 1 && h1[0].birth == 0.5 && h1[0].death == 0.25 && bars_of(r, 1, true).empty(), "ring: one H1 bar (1/2, 1/4) in superlevel");
+        check(h1[0].x == 2.5 && h1[0].y == 3.5 && h1[0].xs == 3.5 && h1[0].ys == 3.5 && r.beta1.back() == 0 &&
+                  *std::max_element(r.beta1.begin(), r.beta1.end()) == 1,
+              "ring: H1 born at the weak pixel, dies at the centre; beta1 = 1 only between");
+        rows[3][2] = 1.0;
+        rows[2][2] = 0.5;   // weak corner pixel
+        r = compute_field(make_field(rows), sup);
+        h1 = bars_of(r, 1, false);
+        check(h1.size() == 1 && h1[0].birth == 1.0 && h1[0].death == 0.25, "ring with a weak corner: the loop closes at 1 (diagonal contact), bar (1, 1/4)");
+    }
+
+    // Masked domain. A NaN hole inside the domain: the domain has a hole, so its H1 class is essential (documented);
+    // a notch at the border and a NaN column that splits the domain add no loop; the column gives two components.
+    {
+        std::vector<std::vector<double>> rows(7, std::vector<double>(7));
+        for (int j = 0; j < 7; ++j)
+            for (int i = 0; i < 7; ++i) rows[j][i] = 1.0 + 0.0625 * (i + 7 * j);   // distinct, increasing
+        auto hole = rows;
+        hole[3][3] = nan;
+        auto r = compute_field(make_field(hole), sup);
+        check(bars_of(r, 1, true).size() == 1 && !bars_of(r, 1, true)[0].wraps && bars_of(r, 0, true).size() == 1 && r.n_domain == 48 &&
+                  r.beta1.back() == 1 && r.bars.size() == 2,
+              "nan hole: one essential H1 class (the hole of the domain), not wrapping, one component");
+        auto notch = rows;
+        notch[0][3] = nan;
+        r = compute_field(make_field(notch), sup);
+        check(bars_of(r, 1, true).empty() && bars_of(r, 1, false).empty() && r.beta0.back() == 1, "nan notch at the border: no H1 class");
+        auto split = rows;
+        for (auto& row : split) row[3] = nan;
+        r = compute_field(make_field(split), sup);
+        check(bars_of(r, 0, true).size() == 2 && bars_of(r, 0, false).empty() && r.beta0.back() == 2,
+              "nan column: two components, both essential (and no finite H0 bar)");
+        auto corner = rows;   // diagonal contact across two nan corners is a connection (8-connectivity)
+        corner[2][3] = nan; corner[3][2] = nan;
+        r = compute_field(make_field(corner), sup);
+        check(r.beta0.back() == 1, "nan pixels touching at a corner do not split the domain (pixels join at corners)");
+        const auto mm = analyse_field("m", make_field(hole), sup, 0.0);
+        check(std::abs(mm.summary.phi - 1.0 / 49) < 1e-15 && mm.summary.n_free == 48 && mm.summary.f_max == hole[6][6] && mm.summary.f_min == hole[0][0],
+              "summary of a masked field: n_free, phi = nan fraction, f_min and f_max over the domain");
+    }
+
+    // Periodic x: a bump across the seam is one component; the row around the cylinder is a wrapping loop.
+    {
+        std::vector<std::vector<double>> rows(5, std::vector<double>(6, 0.0));
+        rows[2][5] = 1.0; rows[2][0] = 0.75;
+        FieldOptions px;
+        px.periodic_x = true;
+        auto r = compute_field(make_field(rows), px);
+        // (the full cylinder has its wrapping loop, essential, born at 0)
+        check(r.bars.size() == 2 && bars_of(r, 0, true).size() == 1 && bars_of(r, 0, true)[0].birth == 1.0 && bars_of(r, 0, true)[0].x == 5.5 &&
+                  bars_of(r, 1, true).size() == 1 && bars_of(r, 1, true)[0].birth == 0.0,
+              "periodic x: a bump across the seam is one component (plus the wrapping loop born at 0)");
+        r = compute_field(make_field(rows), sup);
+        check(bars_of(r, 0, false).size() == 1 && bars_of(r, 1, true).empty() && bars_of(r, 0, false)[0].birth == 0.75 && bars_of(r, 0, false)[0].death == 0.0 && bars_of(r, 0, false)[0].x == 0.5,
+              "open: the same field has a second component (0.75, 0)");
+        rows[2] = {1.0, 0.875, 0.75, 0.625, 0.5, 0.25};
+        r = compute_field(make_field(rows), px);
+        const auto e1 = bars_of(r, 1, true);
+        check(e1.size() == 1 && e1[0].wraps && e1[0].birth == 0.25 && bars_of(r, 1, false).empty() && r.wraps.back() == 1 && r.wraps.front() == 0,
+              "periodic x: the full row is an essential wrapping loop, born at its weakest pixel");
+        r = compute_field(make_field(rows), sup);
+        check(bars_of(r, 1, true).empty() && bars_of(r, 1, false).empty(), "open: the same row is no loop");
+        auto a = analyse_field("m", make_field(rows), px, 0.0);
+        check(a.summary.wrap_dim == 1 && a.summary.r_wrap1 == 0.25 && std::isnan(a.summary.r_star) && a.summary.beta1 == 1, "summary: wrap dimension 1 and r_wrap1");
+        // Periodic y: the transposed field.
+        std::vector<std::vector<double>> col(6, std::vector<double>(5, 0.0));
+        for (int j = 0; j < 6; ++j) col[j][2] = rows[2][j];
+        FieldOptions py;
+        py.periodic_y = true;
+        r = compute_field(make_field(col), py);
+        check(bars_of(r, 1, true).size() == 1 && bars_of(r, 1, true)[0].wraps && bars_of(r, 1, true)[0].birth == 0.25 && r.wraps.back() == 1,
+              "periodic y: the same loop in the transposed field");
+    }
+
+    // Duality and the torus: superlevel of f = sublevel of -f with the sign flipped; a periodic random field has
+    // the Betti numbers of the torus (1, 2, 1) at its lowest level.
+    {
+        std::mt19937 rng(20261208);
+        std::uniform_real_distribution<double> uni(-1.0, 1.0);
+        FieldFile f = make_field(std::vector<std::vector<double>>(20, std::vector<double>(25, 0.0)));
+        for (auto& v : f.values) v = uni(rng);
+        FieldFile g = f;
+        for (auto& v : g.values) v = -v;
+        for (bool per : {false, true}) {
+            FieldOptions o1, o2;
+            o1.periodic_x = o1.periodic_y = o2.periodic_x = o2.periodic_y = per;
+            o2.direction = FieldDirection::sublevel;
+            const auto a = compute_field(f, o1), b = compute_field(g, o2);
+            auto key = [](const FieldResult& r, double sign) {
+                std::vector<std::array<double, 5>> k;
+                for (const auto& x : r.bars) k.push_back({static_cast<double>(x.dim), sign * x.birth, x.essential ? 1e300 : sign * x.death, x.x, x.y});
+                std::sort(k.begin(), k.end());
+                return k;
+            };
+            check(a.bars.size() == b.bars.size() && key(a, 1.0) == key(b, -1.0) && a.beta0 == b.beta0 && a.beta1 == b.beta1,
+                  std::format("duality: superlevel of f = sublevel of -f, sign flipped ({}; {} bars)", per ? "torus" : "open", a.bars.size()));
+            if (per) {
+                int e2 = 0;
+                for (const auto& x : a.bars) e2 += x.dim == 2 && x.essential;
+                check(a.beta0.back() == 1 && a.beta1.back() == 2 && e2 == 1 && a.wraps.back() == 2, "torus: Betti numbers (1, 2, 1), two wrapping classes");
+            }
+        }
+    }
+
+    // Reader: format, header, strictness.
+    {
+        const std::string head = "# format: field 1\n# nx: 3\n# ny: 2\n# pixel: 0.5\n# x0: 1\n# y0: -1\n";
+        const auto f = parse_field(head + "# run: a1\n# seed: 7\n1 2 3\n4 NaN nan\n");
+        check(f.nx == 3 && f.ny == 2 && f.pixel == 0.5 && f.x0 == 1 && f.y0 == -1 && f.values[2] == 3 && f.values[3] == 4 &&
+                  std::isnan(f.values[4]) && std::isnan(f.values[5]) && f.provenance.size() == 2 && f.provenance[0].first == "run" && f.provenance[1].second == "7",
+              "reader: header, row order, nan/NaN, provenance kept in order");
+        check(!rejected(head + "1e-3 -2.5E+2 3\n4 5 6\n\n"), "reader: exponents and trailing blank lines");
+        check(rejected(head + "1 2\n4 5 6\n") && rejected(head + "1 2 3 4\n4 5 6\n"), "reader: wrong number of values in a row");
+        check(rejected(head + "1 2 3\n") && rejected(head + "1 2 3\n4 5 6\n7 8 9\n"), "reader: wrong number of rows");
+        check(rejected(head + "1 2 x\n4 5 6\n") && rejected(head + "1 2 3abc\n4 5 6\n") && rejected(head + "1 2 3\n4 5 inf\n"), "reader: non-numeric tokens and inf");
+        check(rejected(head + "nan nan nan\nnan nan nan\n"), "reader: all-nan field");
+        check(rejected("# format: field 1\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n1 2 3\n4 5 6\n") &&
+                  rejected("# format: field 1\n# nx: 3\n# ny: 2\n# x0: 0\n# y0: 0\n1 2 3\n4 5 6\n") &&
+                  rejected("# format: field 1\n# nx: 3\n# ny: 2\n# pixel: 1\n# y0: 0\n"),
+              "reader: missing nx, pixel or x0");
+        check(rejected("# format: field 1\n# nx: 4\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n1 2 3\n4 5 6\n"), "reader: nx does not match the rows");
+        check(rejected("# format: field 1\n# nx: 2\n# ny: 3\n# pixel: 1\n# x0: 0\n# y0: 0\n1 2 3\n4 5 6\n"), "reader: ny does not match the rows (transposed)");
+        check(rejected(head + "# nx: 3\n1 2 3\n4 5 6\n") && rejected(head + "1 2 3\n# late: x\n4 5 6\n"), "reader: duplicate key, header after data");
+        check(rejected("# format: field 2\n# nx: 3\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n1 2 3\n4 5 6\n") && rejected("1 2 3\n4 5 6\n"), "reader: wrong or missing format line");
+        check(rejected("# format: field 1\n# nx: 3.5\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n") && rejected("# format: field 1\n# nx: 3\n# ny: 2\n# pixel: 0\n# x0: 0\n# y0: 0\n")
+                  && rejected("# format: field 1\n# nx: 1\n# ny: 2\n# pixel: 1\n# x0: 0\n# y0: 0\n1\n2\n"),
+              "reader: non-integer nx, pixel <= 0, nx < 2");
+        // Round trip through the writer and file detection.
+        const auto dir = std::filesystem::temp_directory_path() / std::format("p2d_field_{}", getpid());
+        std::filesystem::create_directories(dir);
+        FieldFile w = parse_field(head + "# run: a1\n0.1 0.2 1e-300\n-0.0 nan 1.7976931348623157e308\n");
+        write_field((dir / "w.txt").string(), w);
+        const auto back = read_field((dir / "w.txt").string());
+        bool same = back.values.size() == w.values.size();
+        for (std::size_t i = 0; same && i < w.values.size(); ++i)
+            same = (std::isnan(w.values[i]) && std::isnan(back.values[i])) || w.values[i] == back.values[i];
+        check(same && back.provenance == w.provenance && back.pixel == w.pixel && is_field_file((dir / "w.txt").string()) &&
+                  !is_obs_file((dir / "w.txt").string()),
+              "write_field / read_field round trip; is_field_file");
+        std::filesystem::remove_all(dir);
+    }
+
+    // Parameters.
+    {
+        const Params p = parse_params("filtration: field\nfield_direction: sublevel\nfield_periodic: x\nmin_persistence: 0.1\n");
+        check(p.persistence.filtration == Filtration::field && p.field.direction == FieldDirection::sublevel && p.field.periodic_x && !p.field.periodic_y &&
+                  describe(p) == "filtration=field field_direction=sublevel field_periodic=x field_betti_levels=all min_persistence=0.1",
+              "params: filtration field, field_direction, field_periodic");
+        check(parse_params("filtration: field\n").field.direction == FieldDirection::superlevel && !parse_params("filtration: field\n").field.periodic_x,
+              "params: defaults are superlevel and an open boundary");
+        const Params q = parse_params("filtration: field\nfield_betti_levels: 50\n");
+        check(q.field.betti_levels == 50 && describe(q).find("field_betti_levels=50") != std::string::npos, "params: field_betti_levels");
+        bool bad = false;
+        for (const char* t : {"field_betti_levels: 1\n", "field_betti_levels: -3\n"}) {
+            try { parse_params(t); bad = false; } catch (const std::runtime_error&) { bad = true; }
+            check(bad, std::string("params: ") + std::string(t).substr(0, std::string(t).size() - 1) + " rejected");
+        }
+        bad = false;
+        try { parse_params("field_direction: up\n"); } catch (const std::runtime_error&) { bad = true; }
+        try { parse_params("field_periodic: yes\n"); bad = false; } catch (const std::runtime_error&) { }
+        check(bad, "params: bad field_direction and field_periodic are errors");
+    }
+}
+
 int main() {
     try {
         test_empty_torus();
@@ -684,6 +958,7 @@ int main() {
         test_continuum();
         test_rips();
         test_rips_grid();
+        test_field();
     } catch (const std::exception& e) {
         std::cout << "  FAIL exception: " << e.what() << '\n';
         ++failures;

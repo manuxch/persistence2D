@@ -3,6 +3,7 @@
 
 #include "continuum.hpp"
 #include "descriptors.hpp"
+#include "field.hpp"
 #include "grid.hpp"
 #include "persistence.hpp"
 
@@ -20,6 +21,8 @@ struct MapResult {
     std::vector<Bar> bars;
     std::vector<double> levels;  // decreasing
     Summary summary;
+    // Precomputed Betti curves (field filtration), parallel to `levels`; empty = computed from the bars as for maps.
+    std::vector<int> beta0_curve, beta1_curve, wraps_curve;
     bool has_positions = false;  // bars carry the (x, y) of their cells (continuum filtrations)
     std::string error;           // non-empty if the map could not be processed
 };
@@ -32,6 +35,10 @@ MapResult analyse_rips_grid(const std::string& file, const Grid& g, bool periodi
 
 // Continuum filtrations (height, centres) of a .obs arrangement.
 MapResult analyse_continuum(const std::string& file, const ObsFile& obs, const ContinuumOptions& opt);
+
+// Sublevel/superlevel persistence of a scalar field (field.hpp). Bars with persistence <= min_persistence are kept in
+// the bars; `min_persistence` only sets the n_above column of the summary.
+MapResult analyse_field(const std::string& file, const FieldFile& f, const FieldOptions& opt, double min_persistence);
 
 // Empty path = do not write that file.
 void write_bars(const std::string& path, const std::vector<MapResult>& results, const std::string& options);
