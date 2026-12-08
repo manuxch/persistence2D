@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - unreleased
+
+### Added
+
+- `filtration: rips` on point clouds in any dimension and on distance matrices. New input formats, detected by the
+  first line and read by strict readers (`include/cloud.hpp`, `src/cloud.cpp`): `# format: points 1` (keys `n`, `dim`,
+  free provenance lines, then `n` rows of `dim` numbers) and `# format: distances 1` (key `n`, provenance lines, then
+  the `n` x `n` matrix; symmetry and zero diagonal checked within 1e-9 times the largest entry, negative entries
+  rejected). Neither admits `nan` or `inf`. Up to 20000 points.
+- Same semantics as the other `rips`: radius = half the edge length, `max_radius` keeps edges up to twice that. For
+  clouds and matrices `max_radius: 0` (the default) keeps every edge, and `min_persistence` only sets the
+  `h0_n_above`, `h1_n_above` columns of the summary (no bar is dropped).
+- H0 is always complete: the single-linkage merge heights from a minimum spanning tree of the whole graph (Prim),
+  independent of `max_radius`; one essential class. H1 with GUDHI's Ripser (`gudhi/ripser.h`, implicit coboundaries):
+  2000 points in R^240 take 0.3 to 2.2 s and 70 to 330 MB with any `max_radius`, 3000 points in R^300 about 4 to 6 s and
+  0.6 GB with all edges. Without that header the build falls back to GUDHI's Simplex_tree (about 300 bytes per triangle),
+  which is also the reference of the tests.
+- `bars.csv` without position columns, `betti.csv` filled (Betti numbers of the Rips complex at r = 0 and at every
+  radius where a bar is born or dies, increasing), `summary.csv` with `format` `points-rips` or `distances-rips`,
+  `nx` = n, `ny` = dim (0 for a matrix). No new columns.
+- Python: `p2d.write_points`, `p2d.write_distances`, `p2d.read_points`, `p2d.read_distances`.
+- Tests: hand-computed clouds (two clusters in R^8, regular polygons in R^7 against the closed form of H1 and the
+  essential loop under truncation), points against distances bit for bit, permutation and reflection invariance,
+  Ripser against the Simplex_tree engine on a lattice with ties and against `rips_persistence` on random planar
+  points, the strict readers and the writer; `tests/test_cloud_crosscheck.py` (ctest `persistence2D_cloud_crosscheck`,
+  skipped without SciPy): H0 deaths against the single-linkage heights of `scipy.cluster.hierarchy` and beta0 against
+  `connected_components` on 10 clouds of 200 points in R^50; end-to-end checks in `tests/test_cli.py`.
+- The `describe` line of `rips` records `min_persistence` when it is set (other `rips` runs keep the same header).
+
+### Changed
+
+- `betti.csv` header text mentions the point cloud case. The CSV columns do not change.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

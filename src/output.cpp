@@ -1,6 +1,7 @@
 #include "output.hpp"
 #include "rips.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -78,6 +79,41 @@ MapResult analyse_rips_grid(const std::string& file, const Grid& g, bool periodi
     return m;
 }
 
+MapResult analyse_cloud(const std::string& file, const CloudFile& c, double max_radius, double min_persistence) {
+    MapResult m;
+    m.file = file;
+    m.format = c.kind == CloudKind::points ? "points-rips" : "distances-rips";
+    m.nx = c.n;
+    m.ny = c.dim;
+    CloudResult r = cloud_persistence(c, max_radius);
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    Summary& s = m.summary;
+    s.n_free = c.n;
+    s.phi = s.w_max = s.w_mean = s.r_min = s.r_wrap1 = s.r_star = s.branching = nan;
+    s.h0 = summarize_dim(r.bars, 0, c.n, min_persistence);
+    s.h1 = summarize_dim(r.bars, 1, c.n, min_persistence);
+    // Betti curves by a sweep over the distinct radii at which a bar is born or dies (and r = 0): a class is alive at
+    // r if birth <= r < death.
+    std::vector<double> lv{0.0}, b0, d0, b1, d1;
+    for (const auto& b : r.bars) {
+        (b.dim == 0 ? b0 : b1).push_back(b.birth);
+        if (!b.essential) (b.dim == 0 ? d0 : d1).push_back(b.death);
+        lv.push_back(b.birth);
+        if (!b.essential) lv.push_back(b.death);
+    }
+    for (auto* v : {&lv, &b0, &d0, &b1, &d1}) std::sort(v->begin(), v->end());
+    lv.erase(std::unique(lv.begin(), lv.end()), lv.end());
+    auto count_le = [](const std::vector<double>& v, double x) { return static_cast<int>(std::upper_bound(v.begin(), v.end(), x) - v.begin()); };
+    for (double x : lv) {
+        m.beta0_curve.push_back(count_le(b0, x) - count_le(d0, x));
+        m.beta1_curve.push_back(count_le(b1, x) - count_le(d1, x));
+    }
+    m.wraps_curve.assign(lv.size(), 0);
+    m.levels = std::move(lv);
+    m.bars = std::move(r.bars);
+    return m;
+}
+
 MapResult analyse_continuum(const std::string& file, const ObsFile& obs, const ContinuumOptions& opt) {
     MapResult m;
     m.file = file;
@@ -140,7 +176,7 @@ void write_bars(const std::string& path, const std::vector<MapResult>& results, 
     if (path.empty()) return;
     auto out = open_csv(path, options,
                         "persistence intervals (width: superlevel filtration of the corridor width w; height: sublevel sets of y on the accessible region; "
-                        "x, y = birth cell, xs, ys = death cell, only for the continuum and field filtrations; field: sublevel or superlevel sets of a user-provided field, in its units); "
+                        "x, y = birth cell, xs, ys = death cell, only for the continuum and field filtrations; rips of a point cloud or distance matrix: radius = half the edge length; field: sublevel or superlevel sets of a user-provided field, in its units); "
                         "death = inf for essential classes; wraps = 1 for H1 classes winding around the torus");
     bool pos = false;
     for (const auto& m : results) pos = pos || m.has_positions;
@@ -163,6 +199,7 @@ void write_betti(const std::string& path, const std::vector<MapResult>& results,
     if (path.empty()) return;
     auto out = open_csv(path, options,
                         "Betti numbers of V_r = {free x : w(x) >= r} at every distinct width r (field: of {f >= r} or {f <= r} at every distinct value r of the field); "
+                        "point cloud or distance matrix (rips): of the Rips complex at every radius r where a bar is born or dies, increasing; "
                         "wraps = independent H1 classes winding around the torus");
     out << "file,r,beta0,beta1,wraps\n";
     for (const auto& m : results) {

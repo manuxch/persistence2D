@@ -145,11 +145,15 @@ Params read_params(const std::string& path) {
 std::string describe(const Params& p) {
     const auto& d = p.persistence.distance;
     const auto f = p.persistence.filtration;
-    if (f == Filtration::rips)
-        return std::format("filtration=rips max_radius={} rips_points={} periodic={} obstacle={}",
-                           p.continuum.max_radius > 0 ? std::format("{}", p.continuum.max_radius) : std::string("auto"),
-                           p.rips_obstacles ? "obstacles" : "free", d.periodic,
-                           p.obstacle_color == ObstacleColor::dark ? "dark" : "light");
+    if (f == Filtration::rips) {
+        std::string s = std::format("filtration=rips max_radius={} rips_points={} periodic={} obstacle={}",
+                                    p.continuum.max_radius > 0 ? std::format("{}", p.continuum.max_radius) : std::string("auto"),
+                                    p.rips_obstacles ? "obstacles" : "free", d.periodic,
+                                    p.obstacle_color == ObstacleColor::dark ? "dark" : "light");
+        // Point clouds and distance matrices: the threshold of the n_above columns, only when set (keeps the older header).
+        if (p.continuum.min_persistence > 0) s += std::format(" min_persistence={}", p.continuum.min_persistence);
+        return s;
+    }
     if (f == Filtration::field)
         return std::format("filtration=field field_direction={} field_periodic={} field_betti_levels={} min_persistence={}",
                            p.field.direction == FieldDirection::superlevel ? "superlevel" : "sublevel",

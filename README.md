@@ -2,9 +2,9 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24804299.svg)](https://doi.org/10.5281/zenodo.24804299)
 
-**Version 1.1.0** — see [CHANGELOG.md](CHANGELOG.md).
+**Version 1.2.0** — see [CHANGELOG.md](CHANGELOG.md).
 
-Persistent homology of the free space of two-dimensional binary maps, of continuum obstacle arrangements, and of scalar fields on a lattice
+Persistent homology of the free space of two-dimensional binary maps, of continuum obstacle arrangements, of scalar fields on a lattice, and of point clouds in any dimension
 
 `persistence2D` is a C++20 program built on [GUDHI](https://gudhi.inria.fr). It describes the **shape of the free space** of 2D binary maps: lattices of obstacles and free sites such as porous media, obstacle fields for random walkers, binarized micrographs, or hyperuniform patterns. It filters the free space by **corridor width**, the distance from each free site to the nearest obstacle, and computes the persistent homology of that filtration on a cubical complex, periodic or not:
 
@@ -12,7 +12,7 @@ Persistent homology of the free space of two-dimensional binary maps, of continu
 - **H₁** gives the loops around obstacle clusters.
 - **Wrapping classes** on the torus tell how wide a corridor has to be for the free space to span the system in one or both directions.
 
-It reads PBM/PGM images, the `.map` files of the chasers simulations and plain text maps. It also works directly on **continuum obstacle arrangements** (hyperGalton2D `.obs` files: discs at real positions, no lattice), where it computes the persistent homology of the region a grain of a given size can reach, filtered by distance to the obstacles (`centres`) or by height under gravity (`height`, `height_exact`). The height filtration gives the depth of every V trap, the pocket between two obstacles where a grain comes to rest; see [Continuum arrangements](#continuum-arrangements-centres-height-and-height_exact). The same files, and the lattice maps, also give the Vietoris–Rips persistence of the obstacles as a point pattern (`rips`). Any real-valued image on the lattice (a density, a height, a probability map) can also be given as a **scalar field**, and the program computes the sublevel or superlevel persistence of the field itself (`field`, see [Scalar fields](#scalar-fields-field)). It processes many maps in parallel and writes three CSV files: the persistence intervals, the Betti curves, and one row of descriptors per map. Python helpers read the outputs, vectorize the diagrams and draw summary figures.
+It reads PBM/PGM images, the `.map` files of the chasers simulations and plain text maps. It also works directly on **continuum obstacle arrangements** (hyperGalton2D `.obs` files: discs at real positions, no lattice), where it computes the persistent homology of the region a grain of a given size can reach, filtered by distance to the obstacles (`centres`) or by height under gravity (`height`, `height_exact`). The height filtration gives the depth of every V trap, the pocket between two obstacles where a grain comes to rest; see [Continuum arrangements](#continuum-arrangements-centres-height-and-height_exact). The same files, and the lattice maps, also give the Vietoris–Rips persistence of the obstacles as a point pattern (`rips`). Any real-valued image on the lattice (a density, a height, a probability map) can also be given as a **scalar field**, and the program computes the sublevel or superlevel persistence of the field itself (`field`, see [Scalar fields](#scalar-fields-field)). Point clouds in any dimension (for example trajectories sampled as vectors), or a matrix of distances between objects, give the Vietoris–Rips persistence of H₀ and H₁ (`rips`, see [Point clouds and distance matrices](#point-clouds-and-distance-matrices)). It processes many maps in parallel and writes three CSV files: the persistence intervals, the Betti curves, and one row of descriptors per map. Python helpers read the outputs, vectorize the diagrams and draw summary figures.
 
 <p align="center">
   <img src="docs/figures/blocks.png" width="640" alt="Four-panel summary of the blocks example: the map, its persistence diagram, Betti curves and wrap dimension">
@@ -33,6 +33,7 @@ It reads PBM/PGM images, the `.map` files of the chasers simulations and plain t
 - [Analysis example: three maps at the same density](#analysis-example-three-maps-at-the-same-density)
 - [Continuum arrangements: `centres`, `height` and `height_exact`](#continuum-arrangements-centres-height-and-height_exact)
 - [Point-pattern persistence: `rips`](#point-pattern-persistence-rips)
+- [Point clouds and distance matrices](#point-clouds-and-distance-matrices)
 - [Scalar fields: `field`](#scalar-fields-field)
 - [Performance](#performance)
 - [Caveats](#caveats)
@@ -119,9 +120,9 @@ Quantiles use linear interpolation, as `numpy.quantile` does by default. For a f
 
 - A **C++20** compiler, e.g. GCC 11+ or Clang 14+.
 - **CMake** 3.20 or newer.
-- **GUDHI** 3.10 or newer, C++ headers only. See [Installing GUDHI](#installing-gudhi). Only the cubical-complex and persistent-cohomology modules are used, which are header-only and need no CGAL or Eigen.
+- **GUDHI** 3.10 or newer, C++ headers only. See [Installing GUDHI](#installing-gudhi). The cubical-complex, Rips and persistent-cohomology modules, and `gudhi/ripser.h` for point clouds (a newer GUDHI, 3.13 here; without it the build falls back to the Simplex_tree, see [Point clouds](#point-clouds-and-distance-matrices)), are header-only and need no CGAL or Eigen.
 - **Boost** headers, which GUDHI needs (Debian/Ubuntu: `libboost-dev`).
-- For the scripts: Python 3 with NumPy, plus Matplotlib for the figures. `ctest` runs the Python test when Python is found.
+- For the scripts: Python 3 with NumPy, plus Matplotlib for the figures. `ctest` runs the Python tests when Python is found; the point-cloud cross-check also needs SciPy (`python3-scipy`) and is skipped without it.
 - Only to regenerate the equation images in `docs/eq/`: Matplotlib and LaTeX.
 
 ## Installing GUDHI
@@ -186,7 +187,7 @@ The parameter file has one `key: value` per line, and `#` starts a comment. Unkn
 |---|---|---|---|
 | `input` | file names, space-separated | — | Maps to analyse. The command line overrides it. |
 | `obstacle` | `dark`, `light` | `dark` | Which pixels of PBM/PGM images are obstacles. |
-| `filtration` | `free`, `signed`, `centres`, `height`, `height_exact`, `rips`, `field` | `free` | Free space only, or continued into the obstacles (maps); distance to the centres, or height of the accessible region (`.obs` files, see [below](#continuum-arrangements-centres-height-and-height_exact)); Vietoris–Rips complex of the obstacle centres or sites ([`rips`](#point-pattern-persistence-rips)); sublevel or superlevel sets of a scalar field ([`field`](#scalar-fields-field)). |
+| `filtration` | `free`, `signed`, `centres`, `height`, `height_exact`, `rips`, `field` | `free` | Free space only, or continued into the obstacles (maps); distance to the centres, or height of the accessible region (`.obs` files, see [below](#continuum-arrangements-centres-height-and-height_exact)); Vietoris–Rips complex of the obstacle centres or sites ([`rips`](#point-pattern-persistence-rips)), of a point cloud or of a distance matrix ([`rips`](#point-clouds-and-distance-matrices)); sublevel or superlevel sets of a scalar field ([`field`](#scalar-fields-field)). |
 | `metric` | `l1`, `l2` | `l1` | Distance for *w* (and for the wall thickness). Maps only. |
 | `periodic` | `true`, `false` | `true` | Torus, or open box. Maps only: an `.obs` file declares its own boundary. |
 | `boundary_obstacle` | `true`, `false` | `false` | Open box only: the sites just outside the lattice count as obstacles. |
@@ -194,8 +195,8 @@ The parameter file has one `key: value` per line, and `#` starts a comment. Unkn
 | `pixel` | length > 0 | `0.05` | `.obs` files, `centres` and `height`: side of the pixel, in the length unit of the file. The grid fits the box exactly. |
 | `grain` | length > 0 | `1` | `.obs` files: grain diameter *d*. |
 | `clearance` | length ≥ 0 | *R* + *d*/2 (`height`, `height_exact`), 0 (`centres`) | `.obs` files: smallest distance from a grain centre to an obstacle centre. |
-| `min_persistence` | length ≥ 0 | `0` | `.obs` files: drop bars shorter than this (essential bars are kept). `height_exact` and `rips` ignore it. `field`: drops nothing; only sets the threshold of the `h0_n_above` and `h1_n_above` columns of the summary, in the units of the field. |
-| `max_radius` | length ≥ 0 | `0` (1.5 × the mean spacing √(*L*<sub>*x*</sub>*L*<sub>*y*</sub>/*N*)) | `rips` only: largest radius of the complex (edges up to twice that). |
+| `min_persistence` | length ≥ 0 | `0` | `.obs` files: drop bars shorter than this (essential bars are kept). `height_exact` and `rips` on `.obs` files and maps ignore it. `field` and `rips` on point clouds or distance matrices: drop nothing; only set the threshold of the `h0_n_above` and `h1_n_above` columns of the summary, in the units of the field (of the radius, for `rips`). |
+| `max_radius` | length ≥ 0 | `0` (`.obs` files and maps: 1.5 × the mean spacing √(*L*<sub>*x*</sub>*L*<sub>*y*</sub>/*N*); point clouds and distance matrices: no truncation) | `rips` only: largest radius of the complex (edges up to twice that, the radius being half the edge). On a point cloud or distance matrix it truncates H₁ only; H₀ is always complete. |
 | `rips_points` | `obstacles`, `free` | `obstacles` | `rips` on a lattice map: the points are the obstacle sites or the free sites. |
 | `field_direction` | `superlevel`, `sublevel` | `superlevel` | `field` only: sets {*f* ≥ *t*} filtered from high to low *t*, or {*f* ≤ *t*} from low to high. |
 | `field_periodic` | `none`, `x`, `y`, `xy` | `none` | `field` only: which pairs of opposite edges are identified. It replaces `periodic`, which `field` ignores. |
@@ -216,6 +217,8 @@ The format is detected from the content of the file, not from its extension.
 | chasers map | first line `# chasers-map` | `#` (free `.`); `key: value` header up to `---`, checked against the `L` and `n_obs` keys |
 | text | anything else | `#` or `1` (free `.` or `0`); whitespace ignored, lines starting with `%` are comments |
 | scalar field | first line `# format: field 1` | none: a real-valued field, needs `filtration: field` (see [Scalar fields](#scalar-fields-field)) |
+| point cloud | first line `# format: points 1` | none: *n* points in R<sup>*dim*</sup>, needs `filtration: rips` (see [Point clouds](#point-clouds-and-distance-matrices)) |
+| distance matrix | first line `# format: distances 1` | none: an *n* × *n* symmetric matrix, needs `filtration: rips` |
 | hyperGalton2D `.obs` | first line `# format: 1` | discs of radius `R` at the listed centres; needs `filtration: centres`, `height`, `height_exact` or `rips` (the first three need an `.obs` file; `rips` also takes lattice maps) |
 
 The `.obs` format is that of hyperGalton2D (`docs/formats/obstacles-format.pdf` there): a header of `# key: value` lines, then one `x y` centre per line. `persistence2D` reads `Lx`, `Ly`, `R`, `boundary` (`periodic_x` or `walls_x`) and, if present, checks `n_obstacles` against the number of rows; it does not verify the digest. [`examples/pair.obs`](examples/pair.obs) is a minimal file.
@@ -227,7 +230,7 @@ Row *y* = 0 is the first row of the file, the top of the image. The site (*x*, *
 ## Outputs
 
 Every CSV file starts with two `#` lines, the program version with a description and the options used, followed by a header row. `pandas.read_csv(path, comment="#")` reads them, and so do the helpers in `scripts/p2d.py`. Missing values are `nan`, infinite deaths are `inf`.
-The last columns of `summary.csv` are `error`, `f_min`, `f_max`, `f_mean`, `h0_n_above`, `h1_n_above`; the last five are filled only by `field` (and are `nan` otherwise). 1.0 files have the same columns without the last five, so a reader that goes by position keeps working.
+The last columns of `summary.csv` are `error`, `f_min`, `f_max`, `f_mean`, `h0_n_above`, `h1_n_above`; the last five are filled only by `field` (`h0_n_above` and `h1_n_above` also by `rips` on point clouds and distance matrices) and are `nan` otherwise. 1.0 files have the same columns without the last five, so a reader that goes by position keeps working.
 
 **`bars.csv`**: one row per persistence interval.
 
@@ -243,7 +246,7 @@ The last columns of `summary.csv` are `error`, `f_min`, `f_max`, `f_mean`, `h0_n
 
 For `height` and `height_exact` the filtration is by increasing height, so `birth` < `death` and `persistence` = `death` − `birth`; `persistence` is always the absolute difference.
 
-**`betti.csv`**: the Betti curves, with one row per distinct width *r* of the filtration, decreasing.
+**`betti.csv`**: the Betti curves, with one row per distinct width *r* of the filtration, decreasing (point clouds and distance matrices: one row per radius at which a bar is born or dies, and *r* = 0, increasing).
 
 | Column | Meaning |
 |---|---|
@@ -269,11 +272,11 @@ For `height` and `height_exact` the filtration is by increasing height, so `birt
 | `h1_*` | the same for H₁ |
 | `error` | empty, or why the map could not be analysed |
 | `f_min`, `f_max`, `f_mean` | `field` only (`nan` otherwise): range and mean of the field over the domain |
-| `h0_n_above`, `h1_n_above` | `field` only (`nan` otherwise): finite bars with persistence > `min_persistence` |
+| `h0_n_above`, `h1_n_above` | `field`, and `rips` on point clouds and distance matrices (`nan` otherwise): finite bars with persistence > `min_persistence` |
 
 For continuum filtrations (`format` is `obs-height`, `obs-height-exact`, `obs-centres` or `obs-rips`) `betti.csv` has only its header, and `summary.csv` fills only what applies: `nx`, `ny` and `n_free` (pixels in the filtration, 0 for `height_exact`), `phi` (fraction of pixels outside it) and the `h0_*` and `h1_*` statistics of the bars. The columns about the torus and the corridor width (`w_*`, `d_max`, `beta*`, `wrap_dim`, `r_*`, `branching`) are `nan` or 0.
 
-For `field` (`format` is `field-superlevel` or `field-sublevel`) the columns have the meanings given in [Scalar fields](#scalar-fields-field).
+For `field` (`format` is `field-superlevel` or `field-sublevel`) the columns have the meanings given in [Scalar fields](#scalar-fields-field). For point clouds and distance matrices (`format` is `points-rips` or `distances-rips`) they are in [Point clouds and distance matrices](#point-clouds-and-distance-matrices).
 
 The distance field itself is not written. It is cheap to recompute: `scripts/plot_persistence.py` does it for display.
 
@@ -303,7 +306,7 @@ Persistence images computed on a common grid can be compared across maps or fed 
 
 `read_bars` and `read_summary` also read the outputs of the continuum and field filtrations (for these, `Bars.x, .y, .xs, .ys` hold the positions of the birth and death cells; they are `None` for maps). `read_map`, `width_field`, `plot_persistence.py` and `compare_maps.py` are for binary maps and do not read `.obs` files.
 
-`p2d.write_field(path, array, pixel, x0, y0, **provenance)` writes a NumPy array in the [field format](#scalar-fields-field) and `p2d.read_field(path)` reads it back (array and header):
+`p2d.write_points(path, array, **provenance)` and `p2d.write_distances(path, matrix, **provenance)` write a point cloud and a distance matrix in the [formats of `rips`](#point-clouds-and-distance-matrices), and `p2d.read_points(path)` and `p2d.read_distances(path)` read them back (array and header). `p2d.write_field(path, array, pixel, x0, y0, **provenance)` writes a NumPy array in the [field format](#scalar-fields-field) and `p2d.read_field(path)` reads it back (array and header):
 
 ```python
 p2d.write_field("f0001.txt", density, pixel=0.1, x0=0.0, y0=0.0, run="exp3", frame=1)   # density[y, x], row 0 = lowest y
@@ -465,6 +468,8 @@ max_radius: 2.0
 
 On a stealthy arrangement of 5364 obstacles (358 × 75) it takes 0.3 s and gives 5363 finite H₀ bars and 2843 finite H₁ bars with the default radius. The cost grows with the number of triangles, so a large `max_radius` is the limit, not *N*.
 
+Point clouds in any dimension and distance matrices have [their own section](#point-clouds-and-distance-matrices).
+
 ### Rips on lattice maps
 
 With a lattice map (PBM/PGM, chasers `.map`, text) and `filtration: rips`, the points are the obstacle sites at their integer coordinates (`rips_points: obstacles`, the default) or the free sites (`rips_points: free`). Distances are Euclidean, with the minimum image in **both** directions if `periodic: true` (6 `max_radius` must be smaller than both sides, as above). This is the point-pattern view of the map. It does not need wide corridors, so it still resolves structure when the width filtration has only two or three levels:
@@ -485,6 +490,67 @@ max_radius: 3
 ```
 
 On a 120 × 120 chasers map with obstacle fraction 0.4 (5760 obstacles), `max_radius: 3` takes 1.0 s and 320 MB on one thread. All H₁ classes are filled, the two torus generators aside, and the default radius (2.37) leaves one unfilled. Radii 4 and 5 give the same bars and cost 2.7 s / 1 GB and 7.3 s / 3.3 GB.
+
+## Point clouds and distance matrices
+
+`filtration: rips` also takes a cloud of *n* points in R<sup>*dim*</sup> or a matrix of distances between *n* objects, with no lattice and no periodicity: the Vietoris–Rips persistence of H₀ and H₁. The use case is a set of objects described by vectors, such as trajectories *x*<sub>*i*</sub>(*y*) sampled at 240 depths. Each curve is a point of R<sup>240</sup>, and the Euclidean distance between the vectors, times √*dy*, is the L² distance between the curves. Up to 20 000 points (the dense *n* × *n* matrix of distances is kept in memory); *dim* is bounded only by memory.
+
+**Input formats**, detected by the first line (the extension does not matter), both strict:
+
+```
+# format: points 1          # format: distances 1
+# n: 3                      # n: 3
+# dim: 2                    # dim: 240           (provenance here)
+# run: exp3                 # run: exp3
+0 0                         0 1 2
+1 0                         1 0 1.5
+0 2                         2 1.5 0
+```
+
+- Header: `# key: value` lines. `points` needs `n` and `dim`; `distances` needs `n`. Any other key is provenance, kept and ignored; a repeated key is an error. Lines starting with `#` without a colon are comments. Blank lines are skipped.
+- `points`: *n* rows of exactly *dim* numbers. `distances`: *n* rows of exactly *n* numbers.
+- Neither admits `nan` or `inf`, extra or missing rows or values, header lines after the first data row, or data before the keys.
+- `distances`: the diagonal must be zero and no entry negative; the matrix must be symmetric. The tolerance of the diagonal and of the symmetry is 1e-9 times the largest entry. Within it, the program symmetrises (mean of the two entries) and zeroes the diagonal. The triangle inequality is not required.
+- `p2d.write_points`, `p2d.write_distances`, `p2d.read_points` and `p2d.read_distances` write and read both. Numbers are written with 17 digits and read back exactly.
+
+**Parameters.** `filtration: rips`, `max_radius` and `min_persistence`; the other keys of the lattice and `.obs` filtrations are ignored. `max_radius` has the semantics of the other `rips`: the radius is half the edge length, so a pair at distance *D* joins at *r* = *D*/2, and only edges up to 2 `max_radius` enter the complex. The default, `0`, keeps every edge, so H₁ is exact at every scale and no H₁ class is essential. The distance between two curves is twice the radius at which they join: for bars in units of the distance, multiply `birth`, `death` and `persistence` by 2, or give the points scaled by 2.
+
+**H₀ is always complete.** It does not depend on `max_radius`: it comes from the minimum spanning tree of the whole graph of distances (Prim, O(*n*²)), the single-linkage tree. There are *n* − 1 finite bars born at 0 that die at half each merge height, and one essential bar. A merge at distance 0 (a duplicate point) is not reported. For the Rips complex truncated at `max_radius`, the H₀ bars with death ≤ `max_radius` are the same; the components still apart there merge later, and the Rips complex alone would report them as essential. Here they are finite.
+
+**H₁** is exact up to `max_radius`: born at half the edge that closes a loop, dead at half the longest edge of the triangle that fills it. Classes still alive at `max_radius` are essential. Pairs of equal length are not reported. H₁ is computed with the Ripser of GUDHI (`gudhi/ripser.h`), which enumerates coboundaries implicitly and needs no list of simplices. `bars.csv` has no position columns, because a point of R<sup>240</sup> has no *x, y*.
+
+**Outputs.** The same three files. `format` in `summary.csv` is `points-rips` or `distances-rips`; `nx` is *n*, `ny` is *dim* (0 for a matrix) and `n_free` is *n*, so the `_per_free` columns are per point. `phi` and the width and torus columns are `nan` or 0, as for the other `rips`. `h0_n_above` and `h1_n_above` count the finite bars with persistence (in radius) above `min_persistence`; no bar is dropped from `bars.csv`. `betti.csv` has the Betti numbers of the Rips complex at *r* = 0 and at every radius where a bar is born or dies, increasing (`wraps` is 0); that is up to 2*n* rows per cloud. Set `betti_file:` empty if the curves are not needed. The program does not write the distance matrix.
+
+**Cost and trade-off.** One core of a Ryzen 5 5600X, one file per run, including reading, writing and the distance matrix (Gaussian random walks, `walk`; independent Gaussian components, `iid`, where the Rips complex has no structure and is the worst case; curves on a 3-dimensional family plus noise, `lowdim`):
+
+| Cloud | `max_radius` | Time | Memory | H₁ finite / essential |
+|---|---|---|---|---|
+| *n* = 2000, *dim* = 240, walk | 6 | 0.31 s | 72 MB | 1312 / 308 |
+| | 8 | 0.37 s | 81 MB | 2053 / 8 |
+| | 11 | 0.53 s | 106 MB | 2074 / 0 |
+| | 0 (all edges) | 1.5 s | 245 MB | 2074 / 0 |
+| *n* = 2000, *dim* = 240, iid | 10.2 | 0.50 s | 94 MB | 6639 / 37 |
+| | 0 (all edges) | 2.2 s | 328 MB | 6706 / 0 |
+| *n* = 3000, *dim* = 300, iid | 0 (all edges) | 5.8 s | 616 MB | 12 797 / 0 |
+| *n* = 3000, *dim* = 300, walk | 0 (all edges) | 3.8 s | 579 MB | 3369 / 0 |
+
+The cost grows with the number of edges kept, and slowly: with Ripser, the complete complex of 3000 points takes seconds, so the default needs no truncation. A `max_radius` is useful to save time on many large clouds, and then it must be above the largest H₁ death of interest: the essential H₁ count falls as it grows (308, 8, 0 above). Memory is the distance matrix twice plus the edges (about 0.2 GB for 2000 points, 0.6 GB for 3000), per thread: with `num_threads` threads, multiply. The results of all clouds are kept in memory until the end; a cloud of 2000 points has about 2000 H₀ and up to some thousand H₁ bars, which is small.
+
+GUDHI installations without `gudhi/ripser.h` (older than 3.13 [VERIFICAR the first release with it]) build the program with a fallback, GUDHI's `Simplex_tree` with its persistent cohomology, which needs about 300 bytes per triangle: on the *n* = 2000, *dim* = 240 clouds above with the radius at which the graph connects, 7 to 13 GB and 16 to 30 s, against 0.5 to 2.5 s with Ripser, and an error above 5 × 10⁷ triangles. The tests run both engines against each other.
+
+```
+filtration: rips
+max_radius: 0             # all edges
+min_persistence: 0.5      # radius: only the h*_n_above columns
+```
+
+```python
+import sys; sys.path.insert(0, "scripts"); import p2d
+p2d.write_points("runs/r01.txt", curves * dy**0.5, run="r01", dy=dy)   # curves[i, k] = x_i(y_k)
+# ./build/persistence2D params.in runs/r01.txt
+b = p2d.read_bars("results/bars.csv")["runs/r01.txt"]
+merge_heights = 2 * b.diagram(0)[:, 1]                                # single-linkage heights = L2 distances between curves
+```
 
 ## Scalar fields: `field`
 
@@ -567,7 +633,7 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 
 ## Tests
 
-`ctest --test-dir build` runs three suites.
+`ctest --test-dir build` runs four suites.
 
 `tests/test_persistence2D.cpp` holds the unit tests:
 - **Hand-computable topology:** empty torus β = (1, 2, 1), open square β = (1, 0, 0), punctured torus with *r*\* = *L*/2, the blocks pattern (β₁ = blocks + 1, *r*\* = half the channel), a wall with *r*\* = −2, and a checkerboard that separates 4- from 8-connectivity.
@@ -581,6 +647,15 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 
 - **Scalar fields:** hand-computed bumps, saddles, a ring, masked domains, periodic directions, the duality between superlevel and sublevel, the strict reader and the parameters (see [Scalar fields](#scalar-fields-field)).
 
+- **Point clouds and distance matrices:**
+  - two triples of points in R⁸ (H₀ merges at √2/2 and √102/2, no H₁, Betti curve 6, 2, 1), and H₀ unchanged under any `max_radius`;
+  - regular *n*-gons in R⁷ (n = 9, 12, 20, 31), whose single H₁ bar has the closed form [*R* sin(π/*n*), *R* sin(π⌈*n*/3⌉/*n*)) of Adamaszek and Adams, and the loop essential when `max_radius` stops short of it;
+  - points against distances (identical bars, bit for bit), independence of the order of the points, invariance under a reflection;
+  - Ripser against the Simplex_tree engine on a 5 × 6 lattice, whose distances tie at the threshold, at six truncations, and against `rips_persistence` (the 2D Rips code) on random planar points, H₀ and H₁;
+  - the strict readers (every rejection listed under [Point clouds](#point-clouds-and-distance-matrices)) and the writer.
+
+`tests/test_cloud_crosscheck.py` (ctest `persistence2D_cloud_crosscheck`) compares the program with SciPy on 10 random clouds of 200 points in R⁵⁰, from points and from distance matrices: the finite H₀ deaths times 2 are the heights of `scipy.cluster.hierarchy.linkage(..., "single")` (largest relative deviation 0 in the 10 clouds, tolerance 10⁻¹²), β₀ at 30 radii per cloud is the number of components given by `scipy.sparse.csgraph.connected_components`, and H₀ does not change with `max_radius`. It is skipped (exit code 77) without SciPy.
+
 `tests/test_field_crosscheck.py` is the independent check of `filtration: field`: a union-find for H₀, a direct Euler-characteristic count and the bar positions, on 20 random fields (see above).
 
 `tests/test_cli.py` is the end-to-end test of the executable and the Python scripts:
@@ -589,7 +664,8 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 - `obstacle: light`;
 - the readers and figure script in `scripts/`;
 - the continuum filtrations and `rips` on a small `.obs` file, and the errors for a mismatch between the file and the filtration;
-- `filtration: field` on a field written by `p2d.write_field`, the example field, and the errors.
+- `filtration: field` on a field written by `p2d.write_field`, the example field, and the errors;
+- `filtration: rips` on files written by `p2d.write_points` and `p2d.write_distances`, the summary and Betti outputs, the `p2d` readers and writers, and the errors (wrong filtration, malformed files).
 
 ## Roadmap
 
@@ -600,6 +676,7 @@ The continuum filtrations are in [their own section](#resolution-cost-and-valida
 - **Point-pattern persistence, in two steps:**
   1. **Vietoris–Rips complex of the obstacle centres**: done in 0.3.0 (`filtration: rips`, see [above](#point-pattern-persistence-rips)).
   2. **Alpha complex of the centres (pending)**, periodic in x, to compare with `centres` without a grid. It will use GUDHI's `Alpha_complex`, which needs **CGAL** (Delaunay triangulation), as an **optional dependency** (a CMake option, off by default). CGAL is GPL-licensed, so a build with it is GPL as a whole and the default build stays MIT; the [License](#license) section says so. hyperGalton2D already computes this filtration in `scripts/topology/alpha_persistence.py` (SciPy), cross-checked against GUDHI, which gives a reference for the tests, and `rips` H₀ must equal its H₀ exactly.
+- **Point clouds:** done in 1.2.0 (H₀ and H₁ of any cloud or distance matrix, see [above](#point-clouds-and-distance-matrices)). Pending: H₂, the vertices of the birth and death simplices in `bars.csv`, and a sparse (approximate) Rips complex for clouds of more than 20 000 points.
 - **Three-dimensional maps.**
 
 ## References

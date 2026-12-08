@@ -11,6 +11,10 @@ Needs only NumPy. Import it from another directory with
 
 Scalar fields (filtration: field): p2d.write_field("f.txt", array, pixel=0.1, x0=0, y0=0, run="a1") writes a numpy array
 [y, x] (row 0 = lowest y, nan = outside the domain) in the input format; p2d.read_field("f.txt") reads it back.
+
+Point clouds and distance matrices (filtration: rips on `# format: points 1` / `# format: distances 1` files):
+p2d.write_points("c.txt", array, run="a1") writes an (n, dim) array; p2d.write_distances("d.txt", matrix) an (n, n)
+symmetric matrix; p2d.read_points / p2d.read_distances read them back as (array, header dict).
 """
 from __future__ import annotations
 
@@ -145,6 +149,109 @@ def read_field(path: str | Path) -> tuple[np.ndarray, dict]:
     return a, meta
 
 
+# ------------------------------------------------------------------------ point clouds, distance matrices
+
+_POINTS_MAGIC = "# format: points 1"
+_DISTANCES_MAGIC = "# format: distances 1"
+_CLOUD_MAX_POINTS = 20000        # as kCloudMaxPoints in cloud.hpp: the program keeps the dense n x n matrix
+
+
+def _provenance_lines(provenance: dict, reserved: set) -> list[str]:
+    lines = []
+    for k, v in provenance.items():
+        if k in reserved or ":" in k or not k.strip() or k.startswith("#"):
+            raise ValueError(f"provenance key '{k}' is reserved or malformed")
+        if "\n" in str(v):
+            raise ValueError(f"provenance value of '{k}' has a newline")
+        lines.append(f"# {k}: {v}")
+    return lines
+
+
+def write_points(path: str | Path, array, **provenance) -> None:
+    """Writes an (n, dim) array, one point per row, in the `# format: points 1` input format of `filtration: rips`.
+
+    For trajectories sampled at depths y_k, the rows are the curves x_i(y_k); multiply by sqrt(dy) to get the L2
+    distance of the curves. Extra keyword arguments are written as `# key: value` provenance lines (kept by the
+    program, ignored by the computation; `n`, `dim` and `format` are reserved). Values are written with 17
+    significant digits, so they read back exactly.
+    """
+    a = np.asarray(array, dtype=float)
+    if a.ndim != 2 or a.shape[0] < 1 or a.shape[1] < 1:
+        raise ValueError("the points must be a 2D array (n, dim) with n >= 1 and dim >= 1")
+    if a.shape[0] > _CLOUD_MAX_POINTS:
+        raise ValueError(f"at most {_CLOUD_MAX_POINTS} points")
+    if not np.isfinite(a).all():
+        raise ValueError("nan and inf are not allowed")
+    lines = [_POINTS_MAGIC, f"# n: {a.shape[0]}", f"# dim: {a.shape[1]}"] + _provenance_lines(provenance, {"format", "n", "dim"})
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+        np.savetxt(fh, a, fmt="%.17g")
+
+
+def write_distances(path: str | Path, matrix, **provenance) -> None:
+    """Writes an (n, n) distance matrix in the `# format: distances 1` input format of `filtration: rips`.
+
+    The matrix must be symmetric (relative tolerance 1e-9 of its largest entry, as the program checks), with a zero
+    diagonal and no negative, nan or inf entry. It need not satisfy the triangle inequality. `provenance` as in
+    write_points (`n` and `format` are reserved; `dim`, the dimension of the vectors the distances come from, is
+    allowed). For n of a few thousand the file has n^2 numbers: prefer write_points when the points are known.
+    """
+    m = np.asarray(matrix, dtype=float)
+    if m.ndim != 2 or m.shape[0] != m.shape[1] or m.shape[0] < 1:
+        raise ValueError("the distances must be a square matrix")
+    if m.shape[0] > _CLOUD_MAX_POINTS:
+        raise ValueError(f"at most {_CLOUD_MAX_POINTS} points")
+    if not np.isfinite(m).all():
+        raise ValueError("nan and inf are not allowed")
+    tol = 1e-9 * np.abs(m).max()
+    if (m < 0).any():
+        raise ValueError("negative distance")
+    if np.abs(np.diag(m)).max() > tol:
+        raise ValueError("the diagonal is not zero")
+    if np.abs(m - m.T).max() > tol:
+        raise ValueError("the matrix is not symmetric")
+    lines = [_DISTANCES_MAGIC, f"# n: {m.shape[0]}"] + _provenance_lines(provenance, {"format", "n"})
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+        np.savetxt(fh, m, fmt="%.17g")
+
+
+def _read_cloud(path: str | Path, magic: str, what: str) -> tuple[np.ndarray, dict]:
+    meta: dict = {}
+    with open(path) as fh:
+        if fh.readline().strip() != magic:
+            raise ValueError(f"{path}: not a '{magic}' file")
+        for line in fh:
+            if not line.startswith("#"):
+                break
+            if ":" in line:
+                k, v = line[1:].split(":", 1)
+                meta[k.strip()] = v.strip()
+    a = np.loadtxt(path, comments="#", ndmin=2)
+    n = int(meta["n"])
+    expect = (n, int(meta["dim"])) if what == "points" else (n, n)
+    if a.shape != expect:
+        raise ValueError(f"{path}: {a.shape} values, header says {expect}")
+    meta["n"] = n
+    if "dim" in meta:
+        meta["dim"] = int(meta["dim"])
+    return a, meta
+
+
+def read_points(path: str | Path) -> tuple[np.ndarray, dict]:
+    """Reads a `# format: points 1` file: ((n, dim) array, header dict with n, dim and the provenance)."""
+    return _read_cloud(path, _POINTS_MAGIC, "points")
+
+
+def read_distances(path: str | Path) -> tuple[np.ndarray, dict]:
+    """Reads a `# format: distances 1` file: ((n, n) array, header dict with n and the provenance)."""
+    return _read_cloud(path, _DISTANCES_MAGIC, "distances")
+
+
 # ---------------------------------------------------------------------------------------------- CSV files
 
 
@@ -189,7 +296,7 @@ def read_bars(path: str | Path) -> dict[str, Bars]:
 
 
 def read_betti(path: str | Path) -> dict[str, dict[str, np.ndarray]]:
-    """{file: {"r", "beta0", "beta1", "wraps"}}, r decreasing."""
+    """{file: {"r", "beta0", "beta1", "wraps"}}, r in the order of the file (decreasing for the width filtrations, increasing for point clouds)."""
     out: dict[str, dict[str, list]] = {}
     for r in _rows(path):
         c = out.setdefault(r["file"], {"r": [], "beta0": [], "beta1": [], "wraps": []})

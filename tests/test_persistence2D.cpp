@@ -1,5 +1,6 @@
 // Unit tests for persistence2D. No framework: each check prints its result and the exit code counts failures
 // (run with ctest, or ./build/test_persistence2D).
+#include "cloud.hpp"
 #include "continuum.hpp"
 #include "descriptors.hpp"
 #include "distance.hpp"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -944,6 +946,308 @@ void test_field() {
     }
 }
 
+// ------------------------------------------------------------------------------- point clouds and distance matrices
+
+CloudFile make_points(const std::vector<std::vector<double>>& rows) {
+    CloudFile c;
+    c.kind = CloudKind::points;
+    c.n = rows.size();
+    c.dim = rows[0].size();
+    for (const auto& r : rows) c.points.insert(c.points.end(), r.begin(), r.end());
+    return c;
+}
+
+CloudFile as_distances(const CloudFile& c) {
+    CloudFile d;
+    d.kind = CloudKind::distances;
+    d.n = c.n;
+    d.dist = cloud_distances(c);
+    return d;
+}
+
+std::vector<std::pair<double, double>> pairs_of(const std::vector<Bar>& bars, int dim, bool essential = false) {
+    std::vector<std::pair<double, double>> v;
+    for (const auto& b : bars)
+        if (b.dim == dim && b.essential == essential) v.emplace_back(b.birth, essential ? 0.0 : b.death);
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+bool same_pairs(const std::vector<std::pair<double, double>>& a, const std::vector<std::pair<double, double>>& b, double tol = 1e-12) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (std::abs(a[i].first - b[i].first) > tol || std::abs(a[i].second - b[i].second) > tol) return false;
+    return true;
+}
+
+bool cloud_throws(const std::string& text) {
+    try { parse_cloud(text, "t"); } catch (const std::runtime_error&) { return true; }
+    return false;
+}
+
+// n points of a regular polygon of radius R in the plane (x0, x1) of R^m, rotated by a fixed Householder reflection.
+CloudFile polygon_in_rm(int n, double R, std::size_t m) {
+    std::vector<double> v(m);
+    for (std::size_t k = 0; k < m; ++k) v[k] = 1.0 + 0.3 * static_cast<double>(k);
+    double vv = 0.0;
+    for (double x : v) vv += x * x;
+    std::vector<std::vector<double>> rows;
+    for (int i = 0; i < n; ++i) {
+        std::vector<double> x(m, 0.0);
+        x[0] = R * std::cos(2 * M_PI * i / n);
+        x[1] = R * std::sin(2 * M_PI * i / n);
+        double vx = 0.0;
+        for (std::size_t k = 0; k < m; ++k) vx += v[k] * x[k];
+        for (std::size_t k = 0; k < m; ++k) x[k] -= 2 * vx / vv * v[k];
+        rows.push_back(x);
+    }
+    return make_points(rows);
+}
+
+void test_cloud() {
+    std::cout << "point clouds and distance matrices\n";
+    const std::vector<CloudEngine> engines = cloud_ripser_available() ? std::vector<CloudEngine>{CloudEngine::ripser, CloudEngine::simplex_tree}
+                                                                       : std::vector<CloudEngine>{CloudEngine::simplex_tree};
+    std::cout << (cloud_ripser_available() ? "  engines: ripser and simplex_tree\n" : "  engines: simplex_tree only (no gudhi/ripser.h)\n");
+    const double s2 = std::sqrt(2.0);
+
+    // Two clusters in R^8: {e0, e1, e2} (mutual distance sqrt 2) and {e5, e6, e7} shifted by 10 along e4. Every cross
+    // distance is sqrt(1 + 100 + 1) = sqrt 102, so the nine edges between the clusters enter together and their
+    // loops are filled at once. Single linkage: four merges at sqrt 2, one at sqrt 102.
+    {
+        std::vector<std::vector<double>> rows;
+        for (int i = 0; i < 3; ++i) {
+            std::vector<double> x(8, 0.0);
+            x[static_cast<std::size_t>(i)] = 1.0;
+            rows.push_back(x);
+        }
+        for (int i = 0; i < 3; ++i) {
+            std::vector<double> x(8, 0.0);
+            x[4] = 10.0;
+            x[static_cast<std::size_t>(5 + i)] = 1.0;
+            rows.push_back(x);
+        }
+        const CloudFile c = make_points(rows);
+        const auto mst = mst_edges(cloud_distances(c), c.n);
+        check(mst.size() == 5 && std::abs(mst[3] - s2) < 1e-14 && std::abs(mst[4] - std::sqrt(102.0)) < 1e-12, "two clusters: MST edges sqrt 2 (x4) and sqrt 102");
+        for (auto eng : engines) {
+            const auto r = cloud_persistence(c, 0.0, eng);
+            const auto h0 = pairs_of(r.bars, 0);
+            check(h0.size() == 5 && std::abs(h0[0].second - s2 / 2) < 1e-14 && std::abs(h0[3].second - s2 / 2) < 1e-14 &&
+                      std::abs(h0[4].second - std::sqrt(102.0) / 2) < 1e-12 && pairs_of(r.bars, 0, true).size() == 1,
+                  "two clusters: four H0 bars [0, sqrt2/2), one at the gap [0, sqrt(102)/2), one essential");
+            check(pairs_of(r.bars, 1).empty() && pairs_of(r.bars, 1, true).empty(), "two clusters: no H1 (the loops through the nine equal cross edges are filled at once)");
+        }
+        // H0 does not depend on max_radius: with a radius far below the gap or below every edge it is the same.
+        for (double mr : {0.2, 0.9, 2.0}) {
+            const auto r = cloud_persistence(c, mr);
+            check(same_pairs(pairs_of(r.bars, 0), pairs_of(cloud_persistence(c, 0.0).bars, 0)) && pairs_of(r.bars, 0, true).size() == 1,
+                  std::format("two clusters: H0 complete and unchanged with max_radius {}", mr));
+        }
+        // Summary and Betti curve: beta0 = 6, 2, 1 at r = 0, sqrt2/2, sqrt(102)/2.
+        const MapResult m = analyse_cloud("two.txt", c, 0.0, 1.0);
+        check(m.format == "points-rips" && m.nx == 6 && m.ny == 8 && m.summary.n_free == 6 && m.summary.h0.n_finite == 5 && m.summary.h0.n_essential == 1 &&
+                  m.summary.h1.n_finite == 0 && m.summary.h0.n_above == 1 && m.summary.h1.n_above == 0,
+              "two clusters: summary (6 x 8, 5 finite + 1 essential H0, one bar above persistence 1)");
+        check(m.levels.size() == 3 && m.beta0_curve == std::vector<int>({6, 2, 1}) && m.beta1_curve == std::vector<int>({0, 0, 0}) &&
+                  std::abs(m.levels[1] - s2 / 2) < 1e-14 && std::abs(m.levels[2] - std::sqrt(102.0) / 2) < 1e-12,
+              "two clusters: Betti curve 6, 2, 1 at r = 0, sqrt2/2, sqrt(102)/2");
+        check(std::abs(m.summary.h0.total - (4 * s2 / 2 + std::sqrt(102.0) / 2)) < 1e-12, "two clusters: total H0 persistence");
+    }
+
+    // Regular n-gon of radius R: H1 born at the edge of one step, 2 R sin(pi / n), dead at the chord of ceil(n / 3) steps,
+    // 2 R sin(pi ceil(n / 3) / n) (Adamaszek and Adams, 2017); radius = half of that. n = 9 gives sqrt(3) R / 2 at death.
+    for (int n : {9, 12, 20, 31}) {
+        const double R = 2.5;
+        const CloudFile c = polygon_in_rm(n, R, 7);
+        const int kd = (n + 2) / 3;
+        const double b = R * std::sin(M_PI / n), d = R * std::sin(M_PI * kd / n);
+        for (auto eng : engines) {
+            const auto r = cloud_persistence(c, 0.0, eng);
+            const auto h1 = pairs_of(r.bars, 1);
+            check(h1.size() == 1 && std::abs(h1[0].first - b) < 1e-12 && std::abs(h1[0].second - d) < 1e-12 && pairs_of(r.bars, 1, true).empty(),
+                  std::format("polygon n = {} in R^7: one H1 bar [{:.6f}, {:.6f}) as in the closed form", n, b, d));
+        }
+    }
+    {
+        const CloudFile c = polygon_in_rm(9, 1.0, 4);
+        check(std::abs(pairs_of(cloud_persistence(c, 0.0).bars, 1)[0].second - std::sqrt(3.0) / 2) < 1e-12, "polygon n = 9: death at sqrt(3) R / 2");
+        for (auto eng : engines) {
+            const auto r = cloud_persistence(c, 0.8, eng);   // below sqrt(3)/2: the loop is not filled yet
+            check(pairs_of(r.bars, 1).empty() && pairs_of(r.bars, 1, true).size() == 1 && pairs_of(r.bars, 0, true).size() == 1,
+                  "polygon n = 9, max_radius 0.8: the loop is essential");
+            const auto none = cloud_persistence(c, 0.1, eng);   // below every edge: no edges at all
+            check(none.n_edges == 0 && pairs_of(none.bars, 1).empty() && pairs_of(none.bars, 1, true).empty() && pairs_of(none.bars, 0).size() == 8,
+                  "polygon n = 9, max_radius 0.1: no edge, no H1, H0 still complete");
+        }
+    }
+
+    // Points against distances: the same diagrams, bit for bit; and the same for a permutation of the points.
+    {
+        std::mt19937 rng(20261208);
+        std::normal_distribution<double> g;
+        std::vector<std::vector<double>> rows(70, std::vector<double>(12));
+        for (auto& r : rows) for (auto& x : r) x = g(rng);
+        const CloudFile c = make_points(rows);
+        const CloudFile d = as_distances(c);
+        std::vector<std::size_t> perm(rows.size());
+        for (std::size_t i = 0; i < perm.size(); ++i) perm[i] = i;
+        std::shuffle(perm.begin(), perm.end(), rng);
+        std::vector<std::vector<double>> shuffled;
+        for (auto i : perm) shuffled.push_back(rows[i]);
+        const CloudFile cp = make_points(shuffled);
+        for (auto eng : engines) {
+            for (double mr : {0.0, 3.0}) {
+                const auto a = cloud_persistence(c, mr, eng), b = cloud_persistence(d, mr, eng), q = cloud_persistence(cp, mr, eng);
+                bool same = a.bars.size() == b.bars.size();
+                for (std::size_t i = 0; same && i < a.bars.size(); ++i)
+                    same = a.bars[i].dim == b.bars[i].dim && a.bars[i].birth == b.bars[i].birth && a.bars[i].death == b.bars[i].death && a.bars[i].essential == b.bars[i].essential;
+                check(same && !a.bars.empty(), std::format("random cloud (70 x 12), max_radius {}: points and distances give identical bars", mr));
+                check(same_pairs(pairs_of(a.bars, 1), pairs_of(q.bars, 1)) && same_pairs(pairs_of(a.bars, 0), pairs_of(q.bars, 0)) &&
+                          pairs_of(a.bars, 1, true).size() == pairs_of(q.bars, 1, true).size(),
+                      std::format("random cloud, max_radius {}: independent of the order of the points", mr));
+            }
+        }
+        // Invariance under an orthogonal map (the Householder reflection of polygon_in_rm, applied to the cloud).
+        std::vector<double> v(12);
+        double vv = 0.0;
+        for (std::size_t k = 0; k < 12; ++k) { v[k] = 1.0 + 0.3 * static_cast<double>(k); vv += v[k] * v[k]; }
+        std::vector<std::vector<double>> refl = rows;
+        for (auto& x : refl) {
+            double vx = 0.0;
+            for (std::size_t k = 0; k < 12; ++k) vx += v[k] * x[k];
+            for (std::size_t k = 0; k < 12; ++k) x[k] -= 2 * vx / vv * v[k];
+        }
+        check(same_pairs(pairs_of(cloud_persistence(c, 0.0).bars, 1), pairs_of(cloud_persistence(make_points(refl), 0.0).bars, 1), 1e-10),
+              "random cloud: invariant under a reflection of R^12");
+    }
+
+    // Engines on a lattice, whose distances tie (edges exactly at the threshold), at several truncations; and the H0 and H1
+    // of the 2D Rips code of rips.hpp (GUDHI's Simplex_tree) on the same points.
+    if (cloud_ripser_available()) {
+        std::vector<std::vector<double>> grid;
+        for (int y = 0; y < 5; ++y)
+            for (int x = 0; x < 6; ++x) grid.push_back({static_cast<double>(x), static_cast<double>(y)});
+        const CloudFile c = make_points(grid);
+        for (double mr : {0.5, 0.75, s2 / 2, 1.0, 1.2, 0.0}) {
+            const auto a = cloud_persistence(c, mr, CloudEngine::ripser), b = cloud_persistence(c, mr, CloudEngine::simplex_tree);
+            check(same_pairs(pairs_of(a.bars, 1), pairs_of(b.bars, 1)) && pairs_of(a.bars, 1, true).size() == pairs_of(b.bars, 1, true).size(),
+                  std::format("5 x 6 lattice, max_radius {}: ripser and simplex_tree agree ({} finite, {} essential H1)", mr, pairs_of(a.bars, 1).size(), pairs_of(a.bars, 1, true).size()));
+        }
+        const auto a = cloud_persistence(c, 0.5);
+        check(pairs_of(a.bars, 1, true).size() == 20 && pairs_of(a.bars, 1).empty(), "5 x 6 lattice, max_radius 1/2: the 4 x 5 = 20 unit squares are essential");
+        const auto b = cloud_persistence(c, 1.0);
+        check(pairs_of(b.bars, 1).size() == 20 && std::abs(pairs_of(b.bars, 1)[0].first - 0.5) < 1e-14 && std::abs(pairs_of(b.bars, 1)[0].second - s2 / 2) < 1e-14,
+              "5 x 6 lattice: 20 H1 bars [1/2, sqrt2/2), one per unit square");
+
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<double> u(0.0, 10.0);
+        PointCloud pc;
+        pc.Lx = pc.Ly = 10.0;
+        std::vector<std::vector<double>> rows;
+        for (int i = 0; i < 150; ++i) {
+            const double x = u(rng), y = u(rng);
+            pc.points.push_back({x, y});
+            rows.push_back({x, y});
+        }
+        const CloudFile cr = make_points(rows);
+        for (double mr : {0.8, 1.5}) {
+            const auto old = rips_persistence(pc, mr);
+            const auto now = cloud_persistence(cr, mr);
+            check(same_pairs(pairs_of(old, 1), pairs_of(now.bars, 1)) && pairs_of(old, 1, true).size() == pairs_of(now.bars, 1, true).size(),
+                  std::format("150 random points in the plane, max_radius {}: H1 equal to rips_persistence ({} bars)", mr, pairs_of(now.bars, 1).size()));
+            // H0: the bars of the truncated complex are those of the MST below 2 max_radius; the rest merge later.
+            std::vector<std::pair<double, double>> low;
+            for (const auto& x : pairs_of(now.bars, 0)) if (x.second <= mr) low.push_back(x);
+            check(same_pairs(low, pairs_of(old, 0)) && low.size() + pairs_of(old, 0, true).size() == 150,
+                  std::format("150 random points, max_radius {}: H0 below max_radius equals that of the truncated complex", mr));
+        }
+    }
+
+    // Duplicate points merge at distance 0: not a feature.
+    {
+        const CloudFile c = make_points({{0, 0, 0}, {0, 0, 0}, {3, 0, 0}});
+        const auto r = cloud_persistence(c, 0.0);
+        check(pairs_of(r.bars, 0).size() == 1 && std::abs(pairs_of(r.bars, 0)[0].second - 1.5) < 1e-14, "duplicate points: the zero-length bar is dropped");
+        const CloudFile one = make_points({{1.0, 2.0}});
+        check(cloud_persistence(one, 0.0).bars.size() == 1 && cloud_persistence(one, 0.0).bars[0].essential, "one point: a single essential H0 bar");
+    }
+
+    // Strict readers.
+    {
+        const std::string pts = "# format: points 1\n# n: 3\n# dim: 2\n# run: a1\n# seed: 7\n0 0\n1 0\n0.5 1e-1\n";
+        const CloudFile c = parse_cloud(pts);
+        check(c.kind == CloudKind::points && c.n == 3 && c.dim == 2 && c.points.size() == 6 && c.points[5] == 0.1 &&
+                  c.provenance.size() == 2 && c.provenance[0].first == "run" && c.provenance[1].second == "7",
+              "points reader: n, dim, values and provenance lines");
+        check(parse_cloud("# format: points 1\n# n: 2\n# dim: 1\n\n  1 \n\n+2\n").points[1] == 2.0, "points reader: blank lines and a leading + are fine");
+        check(cloud_throws("# format: points 2\n# n: 1\n# dim: 1\n0\n") && cloud_throws("0 0\n") && cloud_throws(""), "points reader: wrong or missing first line");
+        check(cloud_throws("# format: points 1\n# dim: 2\n0 0\n"), "points reader: n missing");
+        check(cloud_throws("# format: points 1\n# n: 1\n0 0\n"), "points reader: dim missing");
+        check(cloud_throws("# format: points 1\n# n: 0\n# dim: 2\n") && cloud_throws("# format: points 1\n# n: 2\n# dim: 0\n0\n0\n") &&
+                  cloud_throws("# format: points 1\n# n: -1\n# dim: 2\n") && cloud_throws("# format: points 1\n# n: 2.5\n# dim: 2\n"),
+              "points reader: n and dim must be positive integers");
+        check(cloud_throws("# format: points 1\n# n: 1\n# n: 1\n# dim: 1\n0\n"), "points reader: duplicate key");
+        check(cloud_throws("# format: points 1\n# n: 2\n# dim: 2\n0 nan\n1 1\n") && cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 inf\n") &&
+                  cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 -inf\n"),
+              "points reader: nan and inf are rejected");
+        check(cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 abc\n") && cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 1x\n"), "points reader: not a number");
+        check(cloud_throws("# format: points 1\n# n: 2\n# dim: 2\n0 0\n1\n") && cloud_throws("# format: points 1\n# n: 2\n# dim: 2\n0 0\n1 2 3\n"),
+              "points reader: short and long rows");
+        check(cloud_throws("# format: points 1\n# n: 2\n# dim: 2\n0 0\n") && cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 0\n1 1\n"),
+              "points reader: fewer and more rows than n");
+        check(cloud_throws("# format: points 1\n# n: 1\n# dim: 2\n0 0\n# late: 1\n"), "points reader: header line after the data");
+        check(cloud_throws("# format: points 1\n0 0\n# n: 1\n# dim: 2\n"), "points reader: data before the header keys");
+
+        const std::string dm = "# format: distances 1\n# n: 3\n# dim: 240\n# dy: 0.1\n0 1 2\n1 0 1.5\n2 1.5 0\n";
+        const CloudFile d = parse_cloud(dm);
+        check(d.kind == CloudKind::distances && d.n == 3 && d.dim == 0 && d.dist.size() == 9 && d.dist[2] == 2.0 && d.dist[5] == 1.5 && d.provenance.size() == 2,
+              "distances reader: matrix and provenance (dim is provenance here)");
+        const CloudFile near = parse_cloud("# format: distances 1\n# n: 2\n0 1\n1.0000000000001 0\n");
+        check(near.dist[1] == near.dist[2] && std::abs(near.dist[1] - 1.00000000000005) < 1e-13, "distances reader: tiny asymmetry is within the tolerance and is symmetrised");
+        check(parse_cloud("# format: distances 1\n# n: 2\n1e-12 1\n1 -0\n").dist[0] == 0.0, "distances reader: diagonal within the tolerance becomes exactly 0");
+        check(cloud_throws("# format: distances 1\n# n: 2\n0 1\n1.1 0\n"), "distances reader: asymmetric matrix");
+        check(cloud_throws("# format: distances 1\n# n: 2\n0 -1\n-1 0\n"), "distances reader: negative distance");
+        check(cloud_throws("# format: distances 1\n# n: 2\n0.5 1\n1 0\n"), "distances reader: nonzero diagonal");
+        check(cloud_throws("# format: distances 1\n# n: 2\n0 nan\nnan 0\n") && cloud_throws("# format: distances 1\n# n: 2\n0 inf\ninf 0\n"), "distances reader: nan and inf");
+        check(cloud_throws("# format: distances 1\n# n: 2\n0 1 2\n1 0\n") && cloud_throws("# format: distances 1\n# n: 3\n0 1 2\n1 0 1\n") &&
+                  cloud_throws("# format: distances 1\n0 1\n1 0\n"),
+              "distances reader: wrong shape, missing rows, missing n");
+    }
+
+    // Writer and file detection, round trip.
+    {
+        std::mt19937 rng(3);
+        std::normal_distribution<double> g;
+        std::vector<std::vector<double>> rows(8, std::vector<double>(5));
+        for (auto& r : rows) for (auto& x : r) x = g(rng) * 1e3;
+        CloudFile c = make_points(rows);
+        c.provenance = {{"run", "r1"}, {"dy", "0.0125"}};
+        const std::string base = std::filesystem::temp_directory_path().string() + std::format("/p2d_cloud_{}", getpid());
+        write_cloud(base + "_p.txt", c);
+        const CloudFile back = read_cloud(base + "_p.txt");
+        check(back.points == c.points && back.provenance == c.provenance && cloud_format(base + "_p.txt") == CloudKind::points, "points file: write and read back exactly");
+        const CloudFile d = as_distances(c);
+        write_cloud(base + "_d.txt", d);
+        check(read_cloud(base + "_d.txt").dist == d.dist && cloud_format(base + "_d.txt") == CloudKind::distances, "distances file: write and read back exactly");
+        check(cloud_format(base + "_none.txt") == CloudKind::none, "cloud_format: a missing file is not a cloud");
+        std::filesystem::remove(base + "_p.txt");
+        std::filesystem::remove(base + "_d.txt");
+    }
+
+    // Errors of the computation and parameters.
+    {
+        bool bad = false;
+        try { cloud_persistence(make_points({{0.0}, {1.0}}), -1.0); } catch (const std::invalid_argument&) { bad = true; }
+        check(bad, "cloud_persistence: negative max_radius");
+        bad = false;
+        try { cloud_persistence(CloudFile{}, 1.0); } catch (const std::invalid_argument&) { bad = true; }
+        check(bad, "cloud_persistence: empty cloud");
+        const Params p = parse_params("filtration: rips\nmax_radius: 2\nmin_persistence: 0.3\n");
+        check(describe(p) == "filtration=rips max_radius=2 rips_points=obstacles periodic=true obstacle=dark min_persistence=0.3", "params: min_persistence is recorded for rips when set");
+    }
+}
+
 int main() {
     try {
         test_empty_torus();
@@ -959,6 +1263,7 @@ int main() {
         test_rips();
         test_rips_grid();
         test_field();
+        test_cloud();
     } catch (const std::exception& e) {
         std::cout << "  FAIL exception: " << e.what() << '\n';
         ++failures;
