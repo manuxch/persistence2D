@@ -200,5 +200,63 @@ with tempfile.TemporaryDirectory(prefix="p2d_cli_") as t:
             check(True, f"write_field rejects {label}")
 
 
+    print("point cloud and distance matrix (filtration: rips)")
+    # Two triples of points {e0, e1, e2} and {e5, e6, e7} + 10 e4 in R^8: H0 merges at sqrt(2)/2 (x4) and sqrt(102)/2.
+    pts = np.zeros((6, 8))
+    for i in range(3):
+        pts[i, i] = 1.0
+        pts[3 + i, 4], pts[3 + i, 5 + i] = 10.0, 1.0
+    p2d.write_points(tmp / "two.txt", pts, run="cli-test", dy=0.0125)
+    dist = np.sqrt(((pts[:, None] - pts[None]) ** 2).sum(-1))
+    p2d.write_distances(tmp / "two_d.txt", dist, dim=8, run="cli-test")
+    r = run(tmp, "filtration: rips\nmin_persistence: 1\nbars_file: pc/bars.csv\nbetti_file: pc/betti.csv\nsummary_file: pc/summary.csv\n",
+            tmp / "two.txt", tmp / "two_d.txt")
+    check(r.returncode == 0, f"cloud: exit code 0 ({r.stderr.strip()})")
+    cs = {Path(row["file"]).name: row for row in p2d.read_summary(tmp / "pc/summary.csv")}
+    cb = p2d.read_bars(tmp / "pc/bars.csv")
+    a, b = cs["two.txt"], cs["two_d.txt"]
+    check(a["format"] == "points-rips" and b["format"] == "distances-rips" and (a["nx"], a["ny"], b["nx"], b["ny"]) == (6, 8, 6, 0),
+          "cloud: formats and sizes (nx = n, ny = dim, 0 for a matrix)")
+    check(a["h0_n"] == 5 and a["h0_essential"] == 1 and a["h1_n"] == 0 and a["h0_n_above"] == 1 and a["h1_n_above"] == 0 and
+          math.isclose(a["h0_pers_max"], math.sqrt(102) / 2, rel_tol=1e-14) and math.isnan(a["phi"]) and a["n_free"] == 6,
+          "cloud: 5 finite and 1 essential H0 bar, no H1, one bar above min_persistence 1")
+    ba = cb[str(tmp / "two.txt")]
+    bd = cb[str(tmp / "two_d.txt")]
+    check(ba.x is None and np.array_equal(ba.diagram(0), bd.diagram(0)) and np.array_equal(ba.dim, bd.dim)
+          and np.allclose(sorted(ba.diagram(0)[:, 1]), [math.sqrt(2) / 2] * 4 + [math.sqrt(102) / 2], rtol=1e-14, atol=0),
+          "cloud: no position columns; points and distances give the same bars; H0 deaths are half the merge distances")
+    bt = p2d.read_betti(tmp / "pc/betti.csv")[str(tmp / "two.txt")]
+    check(list(bt["beta0"]) == [6, 2, 1] and list(bt["beta1"]) == [0, 0, 0] and np.all(np.diff(bt["r"]) > 0), "cloud: betti.csv increasing in r, beta0 = 6, 2, 1")
+    q, meta = p2d.read_points(tmp / "two.txt")
+    check(np.array_equal(q, pts) and meta["run"] == "cli-test" and meta["dy"] == "0.0125" and meta["dim"] == 8, "write_points / read_points round trip, provenance kept")
+    q, meta = p2d.read_distances(tmp / "two_d.txt")
+    check(np.array_equal(q, dist) and meta["dim"] == 8 and meta["n"] == 6, "write_distances / read_distances round trip")
+    r = run(tmp, "filtration: free\n", tmp / "two.txt")
+    check(r.returncode == 1 and "needs filtration rips" in r.stderr, "a point file with filtration free is an error")
+    r = run(tmp, "filtration: height\n", tmp / "two_d.txt")
+    check(r.returncode == 1 and "needs filtration rips" in r.stderr, "a distance file with filtration height is an error")
+    r = run(tmp, "filtration: field\n", tmp / "two.txt")
+    check(r.returncode == 1 and "needs filtration rips" in r.stderr, "a point file with filtration field is an error")
+    (tmp / "badpts.txt").write_text("# format: points 1\n# n: 2\n# dim: 2\n0 0\n1 nan\n")
+    (tmp / "badd.txt").write_text("# format: distances 1\n# n: 2\n0 1\n2 0\n")
+    r = run(tmp, "filtration: rips\nbars_file:\nbetti_file:\nsummary_file: pc/bad.csv\n", tmp / "badpts.txt", tmp / "badd.txt", tmp / "two.txt")
+    rows = p2d.read_summary(tmp / "pc/bad.csv")
+    check(r.returncode == 1 and "nan and inf" in rows[0]["error"] and "not symmetric" in rows[1]["error"] and not rows[2]["error"],
+          "malformed cloud files: exit code 1, error in their rows, the other file analysed")
+    r = run(tmp, "filtration: rips\nmax_radius: 0.2\nbars_file: pc/b2.csv\nbetti_file:\nsummary_file: pc/s2.csv\n", tmp / "two.txt")
+    s2 = p2d.read_summary(tmp / "pc/s2.csv")[0]
+    check(r.returncode == 0 and s2["h0_n"] == 5 and s2["h0_essential"] == 1, "cloud: H0 is complete whatever max_radius")
+    for label, fn, arr in (("write_points: nan", p2d.write_points, np.array([[0.0, np.nan]])), ("write_points: 1D", p2d.write_points, np.ones(4)),
+                           ("write_distances: asymmetric", p2d.write_distances, np.array([[0, 1.0], [2.0, 0]])),
+                           ("write_distances: negative", p2d.write_distances, np.array([[0, -1.0], [-1.0, 0]])),
+                           ("write_distances: nonzero diagonal", p2d.write_distances, np.array([[1.0, 1.0], [1.0, 0]])),
+                           ("write_distances: not square", p2d.write_distances, np.ones((2, 3)))):
+        try:
+            fn(tmp / "x.txt", arr)
+            check(False, f"{label} is rejected")
+        except ValueError:
+            check(True, f"{label} is rejected")
+
+
 print("all checks passed" if not failures else f"{failures} check(s) failed")
 sys.exit(1 if failures else 0)

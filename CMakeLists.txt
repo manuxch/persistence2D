@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(persistence2D VERSION 1.1.0 LANGUAGES CXX)
+project(persistence2D VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD          20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ add_library(p2d_core STATIC
     src/continuum.cpp
     src/height_exact.cpp
     src/rips.cpp
+    src/cloud.cpp
     src/field.cpp
     src/descriptors.cpp
     src/params.cpp
@@ -67,6 +68,11 @@ if(Python3_FOUND)
     add_test(NAME persistence2D_cli
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py
                      $<TARGET_FILE:persistence2D> ${CMAKE_CURRENT_SOURCE_DIR}/scripts)
+    add_test(NAME persistence2D_cloud_crosscheck
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cloud_crosscheck.py
+                     $<TARGET_FILE:persistence2D> ${CMAKE_CURRENT_SOURCE_DIR}/scripts)
+    # scipy missing: the test exits with 77 and ctest reports it as skipped
+    set_tests_properties(persistence2D_cloud_crosscheck PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME persistence2D_field_crosscheck
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_field_crosscheck.py
                      $<TARGET_FILE:persistence2D> ${CMAKE_CURRENT_SOURCE_DIR}/scripts)

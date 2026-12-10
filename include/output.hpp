@@ -1,6 +1,7 @@
 // CSV outputs. Every file starts with '#' comment lines (program version and options), then a header row.
 #pragma once
 
+#include "cloud.hpp"
 #include "continuum.hpp"
 #include "descriptors.hpp"
 #include "field.hpp"
@@ -32,6 +33,10 @@ MapResult analyse(const std::string& file, const Grid& g, const PersistenceOptio
 // Vietoris-Rips persistence of the obstacle (or free) sites of a lattice map; max_radius <= 0 = default.
 MapResult analyse_rips_grid(const std::string& file, const Grid& g, bool periodic, bool obstacles, double max_radius,
                             const std::string& format);
+
+// Vietoris-Rips persistence (H0, H1) of a point cloud or a distance matrix (cloud.hpp). The Betti curves are filled, in
+// increasing radius. `min_persistence` only sets the n_above columns of the summary.
+MapResult analyse_cloud(const std::string& file, const CloudFile& c, double max_radius, double min_persistence);
 
 // Continuum filtrations (height, centres) of a .obs arrangement.
 MapResult analyse_continuum(const std::string& file, const ObsFile& obs, const ContinuumOptions& opt);
