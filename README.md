@@ -1,6 +1,6 @@
 # persistence2D
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25065395.svg)](https://doi.org/10.5281/zenodo.25065395)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25106487.svg)](https://doi.org/10.5281/zenodo.25106487)
 
 **Version 1.2.0** — see [CHANGELOG.md](CHANGELOG.md).
 
