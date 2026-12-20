@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "persistence2D: persistent homology of the free space of two-dimensional binary maps"
+abstract: >-
+  C++20 program, built on GUDHI, that computes the persistent homology of the free space of
+  two-dimensional binary maps (periodic or open lattices of obstacles and free sites), of continuum
+  obstacle arrangements, of scalar fields on a lattice and of point clouds. It filters the free space by
+  corridor width on a cubical complex, or the obstacles by distance (Vietoris-Rips), and writes the
+  persistence diagrams and summary descriptors.
+authors:
+  - given-names: C. Manuel
+    family-names: Carlevaro
+    orcid: "https://orcid.org/0000-0003-3528-7614"
+    affiliation: "Instituto de Física de Líquidos y Sistemas Biológicos (CONICET - UNLP); Centro de Investigación en Mecánica Experimental y Computacional (UTN - FRLP)"
+    website: "https://carlevaro.ar/"
+repository-code: "https://github.com/manuxch/persistence2D"
+license: MIT
+version: 1.2.0
+date-released: "2026-12-11"
+doi: 10.5281/zenodo.25106487
+keywords:
+  - persistent homology
+  - topological data analysis
+  - porous media
+  - binary maps
+  - GUDHI
